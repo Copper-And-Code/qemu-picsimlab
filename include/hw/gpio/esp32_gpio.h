@@ -11,6 +11,9 @@
 
 REG32(GPIO_STRAP, 0x0038)
 
+/* Pins the model has room for: 40 on the ESP32, 49 on the ESP32-S3. */
+#define ESP32_GPIO_MAX 64
+
 #define ESP32_STRAP_MODE_FLASH_BOOT 0x12
 #define ESP32_STRAP_MODE_UART_BOOT  0x0f
 
@@ -31,11 +34,13 @@ typedef struct Esp32GpioState {
     uint32_t gpio_acpu_int;
     uint32_t gpio_acpu_int1;
     uint32_t gpio_enable;
-    uint32_t gpio_pin[40];
+    /* GPIO32 and up (bank 1): the ESP32-S3 drives them as outputs (GPIO0-48). */
+    uint32_t gpio_enable1;
+    uint32_t gpio_pin[ESP32_GPIO_MAX];
     uint32_t gpio_in_sel[256];
-    uint32_t gpio_out_sel[40];
-    qemu_irq gpios[32];
-    qemu_irq gpios_dir[32];
+    uint32_t gpio_out_sel[ESP32_GPIO_MAX];
+    qemu_irq gpios[ESP32_GPIO_MAX];
+    qemu_irq gpios_dir[ESP32_GPIO_MAX];
     qemu_irq gpios_sync[1];
 } Esp32GpioState;
 

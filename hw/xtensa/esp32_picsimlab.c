@@ -36,6 +36,7 @@
 #include "sysemu/block-backend.h"
 #include "exec/exec-all.h"
 #include "net/net.h"
+#include "hw/xtensa/picsimlab_machine.h"
 #include "elf.h"
 
 #ifdef _WIN32
@@ -130,7 +131,19 @@ void qemu_picsimlab_uart_receive(const int id, const uint8_t *buf, int size);
 #define QEMU_INTERNAL_UART1_BAUD 8
 #define QEMU_INTERNAL_UART2_BAUD 9
 
+/* Another machine of this library (esp32s3-picsimlab) and its implementation
+ * of the machine-specific calls; NULL: esp32-picsimlab, the code below. */
+static const PicsimlabMachineOps *machine_ops;
+
+void picsimlab_set_machine_ops(const PicsimlabMachineOps *ops)
+{
+    machine_ops = ops;
+}
+
 uint32_t *qemu_picsimlab_get_internals(int cfg) {
+  if (machine_ops) {
+    return machine_ops->get_internals(cfg);
+  }
   switch (cfg) {
   case QEMU_INTERNAL_STRAP:
     return &global_s->gpio.strap_mode;
@@ -176,11 +189,18 @@ void uart_receive(void *opaque, const uint8_t *buf, int size);
 int uart_can_receive(void *opaque);
 
 void qemu_picsimlab_uart_receive(const int id, const uint8_t *buf, int size){
+   if (machine_ops) {
+      machine_ops->uart_receive(id, buf, size);
+      return;
+   }
    uart_receive((void *) &global_s->uart[id], buf, size);
 }
 
 uint32_t qemu_picsimlab_get_TIOCM(void)
 {
+   if (machine_ops) {
+      return machine_ops->get_tiocm();
+   }
    ESP32UARTState *s = ESP32_UART(&(global_s->uart[0]));
 
    uint32_t state = 0;
@@ -231,8 +251,17 @@ void qemu_picsimlab_register_callbacks(void * arg)
   picsimlab_rmt_event = callbacks->picsimlab_rmt_event;
 }
 
+const short int *picsimlab_get_pinmap(void)
+{
+  return pinmap;
+}
+
 void qemu_picsimlab_set_pin(int pin,int value)
 {
+   if (machine_ops) {
+      machine_ops->set_pin(pin, value);
+      return;
+   }
    //qemu_mutex_lock_iothread ();
    if (value){
       qemu_irq_raise (pin_irq[pin]);
@@ -245,12 +274,19 @@ void qemu_picsimlab_set_pin(int pin,int value)
 
 void qemu_picsimlab_set_apin(int chn,int value)
 {
+   if (machine_ops) {
+      machine_ops->set_apin(chn, value);
+      return;
+   }
    Esp32SensState *s = ESP32_SENS(&(global_s->sens));  
    s->ADC_values[chn] = value;
 }
 
 int qemu_picsimlab_flash_dump( int64_t offset, void *buf, int bytes)
 {
+    if (machine_ops) {
+       return machine_ops->flash_dump(offset, buf, bytes);
+    }
     if (global_s->dport.flash_blk){
        return blk_pread(global_s->dport.flash_blk,offset,bytes,buf,0);
     }

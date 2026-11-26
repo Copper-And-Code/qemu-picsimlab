@@ -264,6 +264,18 @@ static void esp32s3_spi_begin_transaction(ESP32S3SpiState *s)
         }
     }
 
+    /* Dual and quad reads (DOR 0x3B, QOR 0x6B, DIOR 0xBB, QIOR 0xEB) as the plain
+     * READ 0x03. The emulated flash moves whole bytes whatever the line count,
+     * and its dummy phase for these commands depends on the chip and its mode
+     * bits: ESP-IDF's QIOR with 6 dummy cycles (1 byte here) left the ISSI model
+     * still in dummy for two bytes, so every read of an ESP32-S3 in QIO/DIO
+     * mode came back shifted by two (MicroPython found its filesystem
+     * "corrupted"). READ has no dummy phase and returns the same bytes. */
+    if (t.rx_bytes && t.cmd_bytes == 1 && t.addr_bytes == 3 &&
+        (t.cmd == 0x3B || t.cmd == 0x6B || t.cmd == 0xBB || t.cmd == 0xEB)) {
+        t.cmd = 0x03;
+        t.dummy_bytes = 0;
+    }
     esp32s3_spi_perform_transaction(s, &t);
 }
 

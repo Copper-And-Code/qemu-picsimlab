@@ -304,10 +304,12 @@ static void esp32_gpio_init(Object *obj)
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
     qdev_init_gpio_out_named(DEVICE(s), &s->irq, SYSBUS_DEVICE_GPIO_IRQ, 1);
-    qdev_init_gpio_out_named(DEVICE(s), s->gpios, ESP32_GPIOS, 32);
-    qdev_init_gpio_out_named(DEVICE(s), s->gpios_dir, ESP32_GPIOS_DIR, 32);
+    /* Room for every chip's pins; a chip drives the ones it has (the ESP32's
+     * own registers only bank 0, the ESP32-S3's both banks, esp32s3_gpio.c). */
+    qdev_init_gpio_out_named(DEVICE(s), s->gpios, ESP32_GPIOS, ESP32_GPIO_MAX);
+    qdev_init_gpio_out_named(DEVICE(s), s->gpios_dir, ESP32_GPIOS_DIR, ESP32_GPIO_MAX);
     qdev_init_gpio_out_named(DEVICE(s), s->gpios_sync, ESP32_GPIOS_SYNC, 1);
-    qdev_init_gpio_in_named(DEVICE(s), set_gpio, ESP32_GPIOS_IN, 40);
+    qdev_init_gpio_in_named(DEVICE(s), set_gpio, ESP32_GPIOS_IN, ESP32_GPIO_MAX);
     s->gpio_in = 0x1;
     s->gpio_in1 = 0x8;
     for (intptr_t n = 0; n < 40; n++) {
