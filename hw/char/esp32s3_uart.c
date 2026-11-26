@@ -43,6 +43,34 @@ static uint64_t esp32s3_uart_read(void *opaque, hwaddr addr, unsigned int size)
     return r;
 }
 
+/* The S3 UART clock: CLK_CONF picks the source (SCLK_SEL: 1 APB 80 MHz,
+ * 2 RC_FAST 17.5 MHz, 3 XTAL 40 MHz) and divides it (SCLK_DIV_NUM + 1); CLKDIV
+ * holds the integer (bits 0-11) and fractional (bits 20-23) divider. The
+ * ESP32's formula the parent applies reads CONF0 bit 27 as TICK_REF_ALWAYS_ON,
+ * which on the S3 is AUTOBAUD_EN: a 115200 baud console came out at ~1440 baud,
+ * and every RX timeout and throttle was 80 times too long (a raw-REPL step
+ * waited ~80 ms for its own bytes). Copper and Code, 2026. */
+#define ESP32S3_UART_CLK_CONF 0x78
+static void esp32s3_uart_update_baud(ESP32S3UARTState *s)
+{
+    ESP32UARTState *p = &s->parent;
+    uint32_t div = p->reg[A_UART_CLKDIV / 4];
+    uint64_t clkdiv16 = ((uint64_t)(div & 0xFFF) << 4) | ((div >> 20) & 0xF);
+    uint32_t clk_conf = p->reg[ESP32S3_UART_CLK_CONF / 4];
+    uint64_t sclk;
+
+    switch ((clk_conf >> 20) & 3) {
+    case 2:  sclk = 17500000; break;
+    case 3:  sclk = 40000000; break;
+    default: sclk = 80000000; break;
+    }
+    sclk /= (clk_conf & 0xFF) + 1;
+    p->baud_rate = clkdiv16 ? (unsigned)((sclk << 4) / clkdiv16) : 115200;
+    if (p->baud_rate == 0) {
+        p->baud_rate = 115200;
+    }
+}
+
 static void esp32s3_uart_write(void *opaque, hwaddr addr,
                        uint64_t value, unsigned int size)
 {
@@ -60,10 +88,20 @@ static void esp32s3_uart_write(void *opaque, hwaddr addr,
             autobaud = FIELD_EX32(value, ESP32S3_UART_CONF0, AUTOBAUD_EN) ? 1 : 0;
             class->parent_uart_write(opaque, ESP32_UART_AUTOBAUD, autobaud, sizeof(uint32_t));
             class->parent_uart_write(opaque, addr, value, size);
+            esp32s3_uart_update_baud(s);
+            break;
+
+        case A_UART_CLKDIV:
+        case ESP32S3_UART_CLK_CONF:
+            class->parent_uart_write(opaque, addr, value, size);
+            esp32s3_uart_update_baud(s);
             break;
 
         case A_ESP32S3_UART_MEM_CONF:
+            /* Kept for read-back: the IDF changes its fields read-modify-write. */
+            s->parent.reg[A_ESP32S3_UART_MEM_CONF / 4] = value;
             s->parent.rx_tout_thres = FIELD_EX32(value, ESP32S3_UART_MEM_CONF, RX_TOUT_THRHD);
+            esp32_uart_set_rx_timeout(&s->parent);
             break;
 
         case A_ESP32S3_UART_CONF1:
