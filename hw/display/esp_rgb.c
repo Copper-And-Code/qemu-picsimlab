@@ -18,12 +18,15 @@
 #include "ui/console.h"
 #include "qemu/error-report.h"
 #include "sysemu/dma.h"
+#include "exec/address-spaces.h"
 
 #define RGB_WARNING 1
 #define RGB_DEBUG   0
 
 #define RGB_VERSION_MAJOR 0
 #define RGB_VERSION_MINOR 2
+
+static void rgb_apply_update(ESPRgbState *s);
 
 static void update_rgb_surface(ESPRgbState* s){
     DisplaySurface *surface;
@@ -142,6 +145,7 @@ static void esp_rgb_write(void *opaque, hwaddr addr,
 
         case A_RGB_UPDATE_STATUS:
             s->update_area = FIELD_EX32(value, RGB_UPDATE_STATUS, ENA) != 0;
+            rgb_apply_update(s);
             break;
 
         case A_RGB_UPDATE_FROM:
@@ -173,10 +177,22 @@ static void esp_rgb_write(void *opaque, hwaddr addr,
 }
 
 
+/* The display the host reads (esp_rgb_host_frame): the last one realized. */
+static ESPRgbState *host_rgb;
+/* Windows the guest has completed, for the host to notice a new picture. */
+static uint32_t host_frame_serial;
+
 static void rgb_update(void* opaque)
 {
-    ESPRgbState* s = (ESPRgbState*) opaque;
+    rgb_apply_update((ESPRgbState*) opaque);
+}
 
+/* Copy the area the guest described into the surface. Done at once when the
+ * guest sets UPDATE_STATUS.ENA, not only on a GUI refresh: a host that runs
+ * QEMU without a display (PICSimLab, Velxio) has no refresh, and reads the
+ * surface through esp_rgb_host_frame(). */
+static void rgb_apply_update(ESPRgbState *s)
+{
     if (s->con && s->do_update_surface) {
         update_rgb_surface(s);
         s->do_update_surface = false;
@@ -201,6 +217,11 @@ static void rgb_update(void* opaque)
             src_as = &s->vram_as;
         } else if (address_space_access_valid(&s->intram_as, src, total_bytes, false, MEMTXATTRS_UNSPECIFIED)) {
             src_as = &s->intram_as;
+        } else if (address_space_access_valid(&address_space_memory, src, total_bytes, false, MEMTXATTRS_UNSPECIFIED)) {
+            /* Any address the CPU sees, e.g. a frame buffer in PSRAM through
+             * the cache's MMU (0x3C000000 on the ESP32-S3): a guest that keeps
+             * its frame buffers there shows one without copying it first. */
+            src_as = &address_space_memory;
         } else {
             s->update_area = false;
 #if RGB_WARNING
@@ -225,6 +246,7 @@ static void rgb_update(void* opaque)
             }
 
             dpy_gfx_update(s->con, s->from_x, s->from_y, width, height);
+            host_frame_serial++;
         }
 #if RGB_WARNING
         else {
@@ -263,6 +285,7 @@ static void esp_rgb_realize(DeviceState *dev, Error **errp)
     ESPRgbState* s = ESP_RGB(dev);
 
     assert(s->intram != NULL);
+    host_rgb = s;
     /* Create an address space for internal RAM so that we can read data from it on GUI update */
     address_space_init(&s->intram_as, s->intram, "esp.rgb.intram_as");
 }
@@ -345,3 +368,26 @@ static void esp_rgb_register_types(void)
 }
 
 type_init(esp_rgb_register_types)
+
+
+/* The picture for a host without a display: its size, bits per pixel (16:
+ * RGB565, 32: x8r8g8b8), the count of completed updates, and the pixels, row
+ * after row (width * bpp / 8 bytes each). NULL when there is no display or
+ * its surface is not built yet. Call with the BQL held: a resolution change
+ * replaces the surface. */
+uint8_t *esp_rgb_host_frame(uint32_t *width, uint32_t *height, uint32_t *bpp, uint32_t *serial)
+{
+    ESPRgbState *s = host_rgb;
+    if (!s || !s->con) {
+        return NULL;
+    }
+    if (s->do_update_surface) {
+        update_rgb_surface(s);
+        s->do_update_surface = false;
+    }
+    *width = s->width;
+    *height = s->height;
+    *bpp = s->bpp;
+    *serial = host_frame_serial;
+    return surface_data(qemu_console_surface(s->con));
+}

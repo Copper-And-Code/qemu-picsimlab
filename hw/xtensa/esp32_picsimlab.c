@@ -37,6 +37,7 @@
 #include "exec/exec-all.h"
 #include "net/net.h"
 #include "hw/xtensa/picsimlab_machine.h"
+#include "hw/display/esp_rgb.h"
 #include "elf.h"
 
 #ifdef _WIN32
@@ -249,6 +250,14 @@ void qemu_picsimlab_register_callbacks(void * arg)
   picsimlab_uart_tx_event = callbacks->picsimlab_uart_tx_event;
   pinmap = callbacks->pinmap;
   picsimlab_rmt_event = callbacks->picsimlab_rmt_event;
+}
+
+/* The emulated display for the host: fills width, height, bits per pixel and
+ * the count of completed updates, and returns the pixels (NULL: no display).
+ * The host holds the BQL while it copies them. */
+uint8_t *qemu_picsimlab_get_framebuffer(uint32_t *width, uint32_t *height, uint32_t *bpp, uint32_t *serial)
+{
+  return esp_rgb_host_frame(width, height, bpp, serial);
 }
 
 const short int *picsimlab_get_pinmap(void)

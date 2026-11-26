@@ -32,6 +32,9 @@ void picsimlab_set_machine_ops(const PicsimlabMachineOps *ops);
  * host pin i, -1 none), or NULL. */
 const short int *picsimlab_get_pinmap(void);
 
+/* The emulated display for the host (esp_rgb_host_frame). */
+uint8_t *qemu_picsimlab_get_framebuffer(uint32_t *width, uint32_t *height, uint32_t *bpp, uint32_t *serial);
+
 /* The host's callbacks (esp32_picsimlab.c). */
 extern void (*picsimlab_write_pin)(int pin, int value);
 extern void (*picsimlab_dir_pin)(int pin, int value);

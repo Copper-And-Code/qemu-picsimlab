@@ -78,3 +78,6 @@ REG32(RGB_UPDATE_STATUS, 0x14)
     FIELD(RGB_UPDATE_STATUS, ENA, 0, 1)
 
 REG32(RGB_BPP_VALUE, 0x18)
+
+/* The picture for a host without a display (see esp_rgb.c). */
+uint8_t *esp_rgb_host_frame(uint32_t *width, uint32_t *height, uint32_t *bpp, uint32_t *serial);
