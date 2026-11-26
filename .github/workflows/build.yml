@@ -1,6 +1,9 @@
 name: 'build'
 
-on: [push, pull_request]
+# lcgamboa's build of the qemu-system executables. In this fork it runs only
+# by hand: Velxio's libraries come from velxio-release.yml, and on a tag this
+# workflow would publish a release of its own.
+on: [workflow_dispatch]
 
 jobs:
 
