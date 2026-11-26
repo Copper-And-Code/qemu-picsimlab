@@ -640,6 +640,11 @@ static int net_slirp_init(NetClientState *peer, const char *model,
          SLIRP_CHECK_VERSION(4, 9, 0) ? 6 :
          SLIRP_CHECK_VERSION(4, 7, 0) ? 4 : 1;
     cfg.restricted = restricted;
+    /* A public host (ESP32_WIFI_INTERNET_ONLY, see hw/misc/esp32_wifi_ap.c):
+     * the gateway does not lead to the host's loopback. */
+    if (cfg.version >= 4 && getenv("ESP32_WIFI_INTERNET_ONLY")) {
+        cfg.disable_host_loopback = true;
+    }
     cfg.in_enabled = ipv4;
     cfg.vnetwork = net;
     cfg.vnetmask = mask;

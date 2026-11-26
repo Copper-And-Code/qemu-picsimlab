@@ -64,12 +64,63 @@
 #define ANSI_FG_HCOLOR(f) printf("\033[1;%dm", (f) + 30)
 
 access_point_info access_points[]={
+    /* Velxio's open network on channel 6: the one its gallery, docs and
+     * WiFi status parsing name (Copper and Code, 2026). */
+    {"Velxio-GUEST",6,-20,{0x10,0x01,0x00,0xc4,0x0a,0x57}},
     {"PICSimLabWifi",1,-25,{0x10,0x01,0x00,0xc4,0x0a,0x56}},
     {"Espressif",5,-30,{0x10,0x01,0x00,0xc4,0x0a,0x51}},
     {"MasseyWifi",10,-40,{0x10,0x01,0x00,0xc4,0x0a,0x52}}
 };
 
 int nb_aps=sizeof(access_points)/sizeof(access_point_info);
+
+/*
+ * ESP32_WIFI_INTERNET_ONLY in the environment (a public host): the guest
+ * reaches the Internet and the emulated network 192.168.4.0/24 (slirp's
+ * gateway and DNS), nothing on the host's own networks. IPv4 to loopback,
+ * private, link-local and CGNAT addresses is dropped here, and IPv6, which
+ * the emulated boards do not need, entirely; net/slirp.c turns the gateway's
+ * redirection to the host's loopback off in the same case. Read once.
+ * Copper and Code, 2026.
+ */
+static bool esp32_wifi_internet_only(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = getenv("ESP32_WIFI_INTERNET_ONLY") != NULL;
+    }
+    return on;
+}
+
+static bool esp32_wifi_dest_blocked(const uint8_t *eth, int len)
+{
+    if (len < 14) {
+        return false;
+    }
+    if (eth[12] == 0x86 && eth[13] == 0xdd) {
+        return true;                                   /* IPv6 */
+    }
+    if (eth[12] != 0x08 || eth[13] != 0x00 || len < 34) {
+        return false;                                  /* ARP and the rest */
+    }
+    const uint8_t *d = &eth[30];                       /* IPv4 destination */
+    if (d[0] == 192 && d[1] == 168 && d[2] == 4) {
+        return false;                                  /* the emulated network */
+    }
+    return d[0] == 0 || d[0] == 10 || d[0] == 127 ||
+           (d[0] == 172 && (d[1] & 0xf0) == 16) ||
+           (d[0] == 192 && d[1] == 168) ||
+           (d[0] == 169 && d[1] == 254) ||
+           (d[0] == 100 && (d[1] & 0xc0) == 64);
+}
+
+static void esp32_wifi_net_send(Esp32WifiState *s, const uint8_t *buf, int size)
+{
+    if (esp32_wifi_internet_only() && esp32_wifi_dest_blocked(buf, size)) {
+        return;
+    }
+    qemu_send_packet(qemu_get_queue(s->nic), buf, size);
+}
 
 /* The access points can be switched off, as a router is when it restarts: while
  * the property access-points-off is set, they send no beacons and answer
@@ -254,7 +305,7 @@ static bool esp32_softap_frame(Esp32WifiState *s, struct mac80211_frame *frame)
                 memcpy(&ethernet_frame[32], softap.peer, 6);
             }
         }
-        qemu_send_packet(qemu_get_queue(s->nic), ethernet_frame, size + 14);
+        esp32_wifi_net_send(s, ethernet_frame, size + 14);
     }
     return true;
 }
@@ -718,7 +769,7 @@ static ssize_t Esp32_WLAN_receive(NetClientState *ncs,
           /*
            * Send 802.3 frame
            */
-          qemu_send_packet(qemu_get_queue(s->nic), ethernet_frame, ethernet_frame_size);
+          esp32_wifi_net_send(s, ethernet_frame, ethernet_frame_size);
 
           return size; 
         }
@@ -917,7 +968,7 @@ void Esp32_WLAN_handle_frame(Esp32WifiState *s, struct mac80211_frame *frame)
                 /*
                 * Send 802.3 frame
                 */
-                qemu_send_packet(qemu_get_queue(s->nic), ethernet_frame, ethernet_frame_size);
+                esp32_wifi_net_send(s, ethernet_frame, ethernet_frame_size);
                  
                 //if destination is not broadcast wait for ack 
                 if(memcmp(&ethernet_frame[0],BROADCAST,6)){ 
@@ -1073,7 +1124,7 @@ void Esp32_WLAN_handle_frame(Esp32WifiState *s, struct mac80211_frame *frame)
             /*
             * Send 802.3 frame
             */
-            qemu_send_packet(qemu_get_queue(s->nic), ethernet_frame, ethernet_frame_size);
+            esp32_wifi_net_send(s, ethernet_frame, ethernet_frame_size);
         }
     }
     Esp32_WLAN_frame_delivered(s);
