@@ -644,6 +644,11 @@ static void esp32s3_soc_realize(DeviceState *dev, Error **errp)
  * the binary blob calibrate against no radio (Copper and Code, 2026, from the
  * stalls found under gdb, one by one).
  */
+int qemu_picsimlab_esp32s3_wifi(void)
+{
+    return 1;
+}
+
 /* Diagnostics, by environment: S3_PHYDBG counts the reads no peripheral
  * answers (address, count, guest PC, at powers of two: a polling loop stands
  * out), S3_ANADBG prints the analog words the PHY writes. Read once. */

@@ -34,6 +34,9 @@ const short int *picsimlab_get_pinmap(void);
 
 /* The emulated display for the host (esp_rgb_host_frame). */
 uint8_t *qemu_picsimlab_get_framebuffer(uint32_t *width, uint32_t *height, uint32_t *bpp, uint32_t *serial);
+/* Present when the esp32s3-picsimlab machine has its WiFi MAC (esp32s3_wifi):
+ * a host attaches -nic model=esp32s3_wifi only to a library exporting it. */
+int qemu_picsimlab_esp32s3_wifi(void);
 
 /* The host's callbacks (esp32_picsimlab.c). */
 extern void (*picsimlab_write_pin)(int pin, int value);
