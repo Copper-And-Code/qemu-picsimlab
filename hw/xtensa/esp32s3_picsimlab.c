@@ -73,6 +73,13 @@
 #include "hw/misc/esp32s3_xts_aes.h"
 #include "hw/misc/esp32s3_pms.h"
 #include "hw/net/can/esp32s3_twai.h"
+#include "hw/misc/esp32_wifi.h"
+#include "net/net.h"
+
+/* The S3's WiFi MAC: the C3 model, built into this library as esp32s3_wifi
+ * (hw/misc/esp32s3_wifi.c), with -nic user,model=esp32s3_wifi. */
+#define TYPE_ESP32S3_WIFI "esp32s3_wifi"
+#define ESP32S3_WIFI_BASE 0x60033000
 
 #include "cpu_esp32s3.h"
 
@@ -134,6 +141,8 @@ typedef struct Esp32s3SocState {
     ESP32S3GPIOState gpio;
     Esp32s3RngState rng;
     Esp32S3TWAIState twai;
+    Esp32WifiState wifi;
+    bool has_wifi;
 
     Esp32s3RtcCntlState rtc_cntl;
 
@@ -198,8 +207,18 @@ static uint32_t sens_conversion(uint32_t ctrl2, int unit)
     return (ctrl2 & ~0xffffu) | S3_SENS_DONE | adc_values[unit][chn];
 }
 
+/* SENS_SAR_TCTRL: the temperature sensor, always ready (bit 8) with a reading
+ * of 104 in TSENS_OUT (bits 0-7): ~25 C by the IDF's 0.4386 * raw - 20.52 in
+ * the default range. The WiFi PHY reads it in bb_init. */
+#define S3_SENS_SAR_TCTRL       0x50
+#define S3_SENS_TSENS_READY     (1u << 8)
+#define S3_SENS_TSENS_25C       104
+
 static uint64_t sens_read(void *opaque, hwaddr addr, unsigned size)
 {
+    if (addr == S3_SENS_SAR_TCTRL) {
+        return (sens_regs[addr / 4] & ~0x1ffu) | S3_SENS_TSENS_READY | S3_SENS_TSENS_25C;
+    }
     return sens_regs[addr / 4];
 }
 
@@ -620,8 +639,75 @@ static void esp32s3_soc_realize(DeviceState *dev, Error **errp)
 }
 
 
+/*
+ * What the WiFi PHY init reads where no peripheral is modelled: answers that let
+ * the binary blob calibrate against no radio (Copper and Code, 2026, from the
+ * stalls found under gdb, one by one).
+ */
+/* Diagnostics, by environment: S3_PHYDBG counts the reads no peripheral
+ * answers (address, count, guest PC, at powers of two: a polling loop stands
+ * out), S3_ANADBG prints the analog words the PHY writes. Read once. */
+static int s3_dbg(const char *name, int *cache)
+{
+    if (*cache < 0) {
+        *cache = getenv(name) != NULL;
+    }
+    return *cache;
+}
+static int s3_phydbg = -1, s3_anadbg = -1;
+
+/* I2C_ANA_MST words the PHY writes (0x6000E000-0x6000E1FF), read back. */
+static uint32_t s3_ana_regs[0x200 / 4];
+/* The channel the WiFi AP model answers on (hw/misc/esp32_ana.c). */
+extern int esp32_wifi_channel;
+
+static bool esp32s3_wifi_phy_read(hwaddr phys, uint64_t *r)
+{
+    if (s3_dbg("S3_PHYDBG", &s3_phydbg)) {
+        static hwaddr a[256]; static unsigned c[256]; int i;
+        for (i = 0; i < 256 && a[i] && a[i] != phys; i++) { }
+        if (i < 256) {
+            a[i] = phys;
+            c[i]++;
+            if ((c[i] & (c[i] - 1)) == 0) {
+                fprintf(stderr, "PHYDBG read %08lx x%u pc=%08x\n", (unsigned long)phys, c[i],
+                        current_cpu ? (unsigned)XTENSA_CPU(current_cpu)->env.pc : 0);
+            }
+        }
+    }
+    if (phys >= 0x6000E000 && phys < 0x6000E040) {
+        /* I2C_ANA_MST control registers (regi2c read/write through the ROM):
+         * never busy (bit 25), every analog register reads 0xff, as the C3
+         * machine answers. */
+        *r = 0x00ffffff;
+        return true;
+    }
+    if (phys >= 0x6000E100 && phys < 0x6000E200) {
+        *r = s3_ana_regs[(phys - 0x6000E000) / 4];
+        return true;
+    }
+    if (phys >= 0x6000E040 && phys < 0x6000E100) {
+        /* I2C_ANA_MST status and calibration words the PHY polls: every
+         * ready and done flag up (rom_pkdet_vol_start bits 24-26 of 0x50,
+         * txdc_cal_v70 bit 24 of 0x4c, ...). */
+        *r = 0xffffffff;
+        return true;
+    }
+    switch (phys) {
+    case 0x60006174:
+        /* FE: ram_iq_est_enable waits for the IQ estimate, bit 16. */
+        *r = 1u << 16;
+        return true;
+    }
+    return false;
+}
+
 static uint64_t esp32s3_io_read(void *opaque, hwaddr addr, unsigned int size)
 {
+    uint64_t r;
+    if (esp32s3_wifi_phy_read(ESP32S3_IO_START_ADDR + addr, &r)) {
+        return r;
+    }
 #if ESP32S3_IO_WARNING
     warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
 #endif
@@ -631,6 +717,23 @@ static uint64_t esp32s3_io_read(void *opaque, hwaddr addr, unsigned int size)
 
 static void esp32s3_io_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
 {
+    hwaddr phys = ESP32S3_IO_START_ADDR + addr;
+    if (phys >= 0x6000E000 && phys < 0x6000E200) {
+        uint32_t old = s3_ana_regs[(phys - 0x6000E000) / 4];
+        s3_ana_regs[(phys - 0x6000E000) / 4] = value;
+        if (phys == 0x6000E150) {
+            /* The RF PLL frequency word, as on the C3 (esp32c3_ana.c): bits
+             * 20-27 are 7 + 5 * channel; checked on a scan, 1/6/11. */
+            int v = (value & 0x0FF00000) >> 20;
+            esp32_wifi_channel = (v - 7) / 5;
+            if (esp32_wifi_channel > 14) {
+                esp32_wifi_channel = 14;
+            }
+        }
+        if (s3_dbg("S3_ANADBG", &s3_anadbg) && phys >= 0x6000E100 && old != (uint32_t)value) {
+            fprintf(stderr, "ANADBG write %08lx = %08lx\n", (unsigned long)phys, (unsigned long)value);
+        }
+    }
 #if ESP32S3_IO_WARNING
         warn_report("[ESP32-S3] Unsupported write $%08lx = %08lx\n", ESP32S3_IO_START_ADDR + addr, value);
 #endif
@@ -713,6 +816,10 @@ static void esp32s3_soc_init(Object *obj)
     qdev_init_gpio_in_named(DEVICE(s), esp32s3_clk_update, ESP32S3_RTC_CLK_UPDATE_GPIO, 1);
 
     object_initialize_child(obj, "twai", &s->twai, TYPE_ESP32S3_TWAI);
+    s->has_wifi = qemu_find_nic_info(TYPE_ESP32S3_WIFI, false, NULL) != NULL;
+    if (s->has_wifi) {
+        object_initialize_child(obj, "wifi", &s->wifi, TYPE_ESP32S3_WIFI);
+    }
 
     object_initialize_child(obj, "sdmmc", &s->sdmmc, TYPE_DWC_SDMMC);
 }
@@ -879,6 +986,23 @@ static void esp32s3_machine_init(MachineState *machine)
         memory_region_add_subregion_overlap(sys_mem, DR_REG_EFUSE_BASE, mr, 0);
         sysbus_connect_irq(SYS_BUS_DEVICE(&ss->efuse), 0,
                        qdev_get_gpio_in(intmatrix_dev, ETS_EFUSE_INTR_SOURCE));
+    }
+
+    /* WiFi MAC, when a NIC names it: the station MAC address from the eFuses
+     * (as the C3 machine does), the MAC over the I/O catch-all. */
+    if (ss->has_wifi) {
+        NICInfo *nd = qemu_find_nic_info(TYPE_ESP32S3_WIFI, false, NULL);
+        device_cold_reset(DEVICE(&ss->efuse));
+        uint8_t *mptr = (uint8_t *)&ss->efuse.parent.efuses.blocks.rd_mac_spi_sys_0;
+        for (int i = 0; i < 6; i++) {
+            ss->wifi.macaddr[i] = mptr[5 - i];
+        }
+        qdev_set_nic_properties(DEVICE(&ss->wifi), nd);
+        sysbus_realize(SYS_BUS_DEVICE(&ss->wifi), &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, ESP32S3_WIFI_BASE,
+                                            sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->wifi), 0), 1);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->wifi), 0,
+                           qdev_get_gpio_in(intmatrix_dev, ETS_WIFI_MAC_INTR_SOURCE));
     }
 
     /* System clock realization */

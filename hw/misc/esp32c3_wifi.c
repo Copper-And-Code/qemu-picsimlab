@@ -93,6 +93,16 @@ static uint64_t esp32C3_wifi_read(void *opaque, hwaddr addr, unsigned int size)
 
     return r;
 }
+/* S3_WIFIDBG in the environment: print the DMA link writes and RX frames. */
+static int esp32c3_wifi_dbg(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = getenv("S3_WIFIDBG") != NULL;
+    }
+    return on;
+}
+
 static void set_interrupt(Esp32WifiState *s,int e) {
     s->raw_interrupt |= e;
     qemu_set_irq(s->irq, 1);
@@ -106,6 +116,9 @@ void Esp32_WLAN_frame_delivered(Esp32WifiState *s){
 static void esp32C3_wifi_write(void *opaque, hwaddr addr, uint64_t value,
                                  unsigned int size) {
     Esp32WifiState *s = ESP32_WIFI(opaque);
+    if (esp32c3_wifi_dbg() && (addr == A_C3_WIFI_DMA_INLINK || addr == A_C3_WIFI_DMA_OUTLINK)) {
+        fprintf(stderr, "WIFIDBG write %03lx = %08lx\n", (unsigned long)addr, (unsigned long)value);
+    }
 #if DEBUG    
     printf("esp32C3_wifi_write %25s(0x%04lx)= 0x%08lx\n",get_reg_name(addr),(unsigned long) addr, (unsigned long) value);
 #endif
@@ -187,12 +200,15 @@ void Esp32_sendFrame(Esp32WifiState *s, mac80211_frame *frame,int length, int si
         static int shown;
         if (shown < 20) {
             shown++;
-            printf("esp32c3_wifi: frame dropped - descriptor %08x owner=%u size=%u, frame %d bytes\n",
-                   s->dma_inlink_ptr, item.owner, item.size, length);
-            fflush(stdout);
+            /* stderr: in the picsimlab library stdout is the host's channel. */
+            fprintf(stderr, "esp32c3_wifi: frame dropped - descriptor %08x owner=%u size=%u, frame %d bytes\n",
+                    s->dma_inlink_ptr, item.owner, item.size, length);
         }
         free(header);
         return;
+    }
+    if (esp32c3_wifi_dbg()) {
+        fprintf(stderr, "WIFIDBG rx frame %d bytes into %08x\n", length, item.address);
     }
     address_space_write(&address_space_memory, item.address, MEMTXATTRS_UNSPECIFIED, header, length);
     item.length=length;
@@ -232,6 +248,10 @@ static void esp32C3_wifi_realize(DeviceState *dev, Error **errp)
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
     memset(s->mem,0,sizeof(s->mem));
+#ifdef ESP32C3_WIFI_FOR_S3
+    s->send_frame = Esp32_sendFrame;
+    s->frame_delivered = Esp32_WLAN_frame_delivered;
+#endif
     Esp32_WLAN_setup_ap(dev, s);
     
 }
@@ -247,17 +267,28 @@ static void esp32C3_wifi_class_init(ObjectClass *klass, void *data)
 
     dc->realize = esp32C3_wifi_realize;
     set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
+#ifdef ESP32C3_WIFI_FOR_S3
+    /* A subclass of the ESP32's esp32_wifi: its properties are inherited. */
+    dc->desc = "Esp32S3 WiFi";
+    (void)esp32C3_wifi_properties;
+#else
     dc->desc = "Esp32C3 WiFi";
     device_class_set_props(dc, esp32C3_wifi_properties);
     Esp32_WLAN_class_init(klass);
+#endif
     ResettableClass *rc = RESETTABLE_CLASS(klass);
     resettable_class_set_parent_phases(rc, esp32c3_wifi_reset_enter, NULL, NULL, &rp);
 }
 
 
 static const TypeInfo esp32C3_wifi_info = {
+#ifdef ESP32C3_WIFI_FOR_S3
+    .name = TYPE_ESP32S3_WIFI,
+    .parent = TYPE_ESP32_WIFI,
+#else
     .name = TYPE_ESP32_WIFI,
     .parent = TYPE_SYS_BUS_DEVICE,
+#endif
     .instance_size = sizeof(Esp32WifiState),
     .class_init    = esp32C3_wifi_class_init,
 };

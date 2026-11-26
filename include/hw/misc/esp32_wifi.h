@@ -56,7 +56,11 @@ typedef struct Esp32WifiState {
 
     uint8_t mode;  
     bool access_points_off;
-
+    /* A MAC with another register layout and RX header (the ESP32-S3's, the
+     * C3 model built into the Xtensa library: esp32s3_wifi.c) answers the
+     * shared AP code through these; NULL for the ESP32's own MAC. */
+    void (*send_frame)(struct Esp32WifiState *s, struct mac80211_frame *frame, int length, int signal_strength);
+    void (*frame_delivered)(struct Esp32WifiState *s);
 } Esp32WifiState;
 
 #define Esp32_Mode_Station 0

@@ -150,6 +150,7 @@ system_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files(
   'esp32_sens.c',
   'esp32_ana.c',
   'esp32_wifi.c',
+  'esp32s3_wifi.c',
   'esp32_fe.c',
   'esp32_phya.c',
   'esp32_wifi_ap.c',
