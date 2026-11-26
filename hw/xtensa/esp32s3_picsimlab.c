@@ -67,6 +67,8 @@
 #include "hw/gpio/esp32s3_gpio.h"
 #include "hw/irq.h"
 #include "hw/xtensa/picsimlab_machine.h"
+#include "hw/i2c/esp32_i2c.h"
+#include "hw/i2c/i2c.h"
 #include "sysemu/block-backend.h"
 #include "hw/misc/esp32s3_xts_aes.h"
 #include "hw/misc/esp32s3_pms.h"
@@ -157,6 +159,8 @@ typedef struct Esp32s3SocState {
 
     ESP32C3UsbJtagState jtag;
     ESPRgbState rgb;
+    /* I2C0 and I2C1: the ESP32-C3's register layout (I2C_MODEL_ESP32C3) */
+    Esp32I2CState i2c[2];
 
     MemoryRegion iomem;
     DWCSDMMCState sdmmc;
@@ -817,6 +821,8 @@ static void esp32s3_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(ss), "timg1", &ss->timg[1], TYPE_ESP32S3_TIMG);
     object_initialize_child(OBJECT(ss), "systimer", &ss->systimer, TYPE_ESP32S3_SYSTIMER);
     object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
+    object_initialize_child(OBJECT(ss), "i2c0", &ss->i2c[0], TYPE_ESP32_I2C);
+    object_initialize_child(OBJECT(ss), "i2c1", &ss->i2c[1], TYPE_ESP32_I2C);
 
     DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);
     {
@@ -1032,6 +1038,23 @@ static void esp32s3_machine_init(MachineState *machine)
         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->rgb), 0);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_FRAMEBUF_BASE, mr, 0);
         memory_region_add_subregion_overlap(sys_mem, esp32s3_memmap[ESP32S3_MEMREGION_FRAMEBUF].base, &ss->rgb.vram, 0);
+    }
+
+    /* I2C0 and I2C1, each with the PICSimLab slave that hands every transfer
+     * to the host (bus id 0 and 1, in this order). */
+    {
+        const hwaddr i2c_base[2] = { DR_REG_I2C_EXT_BASE, DR_REG_I2C1_EXT_BASE };
+        const int i2c_irq[2] = { ETS_I2C_EXT0_INTR_SOURCE, ETS_I2C_EXT1_INTR_SOURCE };
+        for (int i = 0; i < 2; i++) {
+            ss->i2c[i].model = I2C_MODEL_ESP32C3;
+            qdev_realize(DEVICE(&ss->i2c[i]), &ss->periph_bus, &error_fatal);
+            MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->i2c[i]), 0);
+            memory_region_add_subregion_overlap(sys_mem, i2c_base[i], mr, 0);
+            sysbus_connect_irq(SYS_BUS_DEVICE(&ss->i2c[i]), 0,
+                               qdev_get_gpio_in(intmatrix_dev, i2c_irq[i]));
+            I2CBus *bus = I2C_BUS(qdev_get_child_bus(DEVICE(&ss->i2c[i]), "i2c"));
+            i2c_slave_create_simple(bus, "picsimlab_i2c", 0x00);
+        }
     }
 
     esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
