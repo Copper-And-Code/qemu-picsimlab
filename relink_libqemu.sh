@@ -2,6 +2,8 @@
 # Incremental build + the shared-library link step of build_libqemu-esp32.sh (no make clean).
 set -e
 cd "$(dirname "$0")"
+# meson's ninja (config-host.mak); a system ninja older than the build log rebuilds everything
+[ -d .venv-build/bin ] && PATH="$PWD/.venv-build/bin:$PATH"
 make -j"$(nproc)" >/dev/null
 # Build a shared library, without system/main.o on Linux and qemu-system-xtensa-unsigned.p/system_main.c.o on macOS
 # and otherwise *exactly* the same flags
