@@ -3,13 +3,15 @@
 #include "hw/hw.h"
 #include "hw/sysbus.h"
 #include "hw/registerfields.h"
-#include "hw/misc/esp32c3_reg.h"
+/* no esp32c3_reg.h: the ESP32-S3 machine uses this model too */
 #include "hw/misc/led.h"
 
 #define TYPE_ESP32C3_LEDC "misc.esp32c3.ledc"
 #define ESP32C3_LEDC(obj) OBJECT_CHECK(Esp32C3LEDCState, (obj), TYPE_ESP32C3_LEDC)
 #define ESP32C3_LEDC_TIMER_CNT 4
 #define ESP32C3_LEDC_CHANNEL_CNT 6
+/* The ESP32-S3 LEDC has the C3's register map with 8 channels ("channels"). */
+#define ESP32C3_LEDC_CHANNEL_MAX 8
 
 typedef struct Esp32C3LEDCState {
     SysBusDevice parent_object;
@@ -18,9 +20,10 @@ typedef struct Esp32C3LEDCState {
     uint32_t duty_res[ESP32C3_LEDC_TIMER_CNT];
     uint32_t freq[ESP32C3_LEDC_TIMER_CNT];
     uint32_t timer_conf_reg[ESP32C3_LEDC_TIMER_CNT];
-    uint32_t channel_conf0_reg[ESP32C3_LEDC_CHANNEL_CNT];
-    float duty[ESP32C3_LEDC_CHANNEL_CNT];
-    LEDState led[ESP32C3_LEDC_CHANNEL_CNT];
+    uint32_t channel_conf0_reg[ESP32C3_LEDC_CHANNEL_MAX];
+    float duty[ESP32C3_LEDC_CHANNEL_MAX];
+    LEDState led[ESP32C3_LEDC_CHANNEL_MAX];
+    uint32_t num_channels;
     qemu_irq ledc_sync[1];
 } Esp32C3LEDCState;
 

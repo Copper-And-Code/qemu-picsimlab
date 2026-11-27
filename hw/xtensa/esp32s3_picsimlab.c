@@ -84,6 +84,7 @@
 #include "cpu_esp32s3.h"
 
 #include "hw/misc/esp32c3_jtag.h"
+#include "hw/misc/esp32c3_ledc.h"
 #include "hw/display/esp_rgb.h"
 
 #define TYPE_ESP32S3_SOC "xtensa.esp32s3-picsimlab"
@@ -170,6 +171,8 @@ typedef struct Esp32s3SocState {
     ESPRgbState rgb;
     /* I2C0 and I2C1: the ESP32-C3's register layout (I2C_MODEL_ESP32C3) */
     Esp32I2CState i2c[2];
+    /* LEDC: the ESP32-C3's register map, 8 low-speed channels */
+    Esp32C3LEDCState ledc;
 
     MemoryRegion iomem;
     DWCSDMMCState sdmmc;
@@ -238,8 +241,44 @@ static const MemoryRegionOps sens_ops = {
     .valid = { .min_access_size = 4, .max_access_size = 4 },
 };
 
+/* IO_MUX (0x60009000): PIN_CTRL, then one word per pad, GPIO0..48 at 0x04.
+ * Read back as written; the host reads the pulls (FUN_WPU bit 8, FUN_WPD
+ * bit 7) through get_internals(3), indexed by GPIO. The S3 has
+ * SOC_GPIO_SUPPORT_RTC_INDEPENDENT, so even the RTC pads (GPIO0-21) take
+ * their pulls here, not in RTC_IO. */
+#define S3_IOMUX_PADS 49
+static uint32_t s3_iomux_pin_ctrl;
+static uint32_t s3_iomux[S3_IOMUX_PADS];
+
+static uint64_t s3_iomux_read(void *opaque, hwaddr addr, unsigned size)
+{
+    if (addr == 0) {
+        return s3_iomux_pin_ctrl;
+    }
+    if (addr >= 4 && addr < 4 + 4 * S3_IOMUX_PADS) {
+        return s3_iomux[(addr - 4) / 4];
+    }
+    return 0;
+}
+
+static void s3_iomux_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    if (addr == 0) {
+        s3_iomux_pin_ctrl = value;
+    } else if (addr >= 4 && addr < 4 + 4 * S3_IOMUX_PADS) {
+        s3_iomux[(addr - 4) / 4] = value;
+    }
+}
+
+static const MemoryRegionOps s3_iomux_ops = {
+    .read = s3_iomux_read,
+    .write = s3_iomux_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
 /* Tables the host reads (qemu_picsimlab_get_internals); same numbers as
- * esp32_picsimlab.c. The S3 has no IO_MUX or LEDC model yet: zeros. */
+ * esp32_picsimlab.c. */
 static uint32_t no_table[256];
 
 static uint32_t *s3_get_internals(int cfg)
@@ -248,10 +287,14 @@ static uint32_t *s3_get_internals(int cfg)
     case 0: return &global_s->gpio.parent.strap_mode;
     case 1: return global_s->gpio.parent.gpio_in_sel;
     case 2: return global_s->gpio.parent.gpio_out_sel;
+    case 3: return s3_iomux;
+    case 4: return global_s->ledc.channel_conf0_reg;
+    case 5: return global_s->ledc.freq;
+    case 6: return (uint32_t *) global_s->ledc.duty;
     case 7: return &global_s->uart[0].parent.baud_rate;
     case 8: return &global_s->uart[1].parent.baud_rate;
     case 9: return &global_s->uart[2].parent.baud_rate;
-    default: return no_table;   /* 3 IO_MUX, 4-6 LEDC */
+    default: return no_table;
     }
 }
 
@@ -935,6 +978,7 @@ static void esp32s3_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
     object_initialize_child(OBJECT(ss), "i2c0", &ss->i2c[0], TYPE_ESP32_I2C);
     object_initialize_child(OBJECT(ss), "i2c1", &ss->i2c[1], TYPE_ESP32_I2C);
+    object_initialize_child(OBJECT(ss), "ledc", &ss->ledc, TYPE_ESP32C3_LEDC);
 
     DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);
     {
@@ -1186,10 +1230,24 @@ static void esp32s3_machine_init(MachineState *machine)
         }
     }
 
-    esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
-    esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.iomux", DR_REG_IO_MUX_BASE, 0x2000);
+    /* LEDC, 8 channels; each duty write reaches the host as a 0x5000 sync
+     * (channel << 8 | percent), like the ESP32's and the C3's. */
+    {
+        qdev_prop_set_uint32(DEVICE(&ss->ledc), "channels", 8);
+        sysbus_realize(SYS_BUS_DEVICE(&ss->ledc), &error_fatal);
+        MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->ledc), 0);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_LEDC_BASE, mr, 0);
+        qdev_connect_gpio_out_named(DEVICE(&ss->ledc), ESP32C3_LEDC_SYNC, 0, psync_irq[0]);
+    }
 
-    
+    {
+        MemoryRegion *iomux = g_new(MemoryRegion, 1);
+        memory_region_init_io(iomux, NULL, &s3_iomux_ops, NULL, "esp32s3.iomux", 0x1000);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_IO_MUX_BASE, iomux, 0);
+    }
+
+    esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
+
     esp32s3_machine_init_sd(ss);
 
     /* Need MMU initialized prior to ELF loading,

@@ -3,6 +3,7 @@
 #include "qemu/log.h"
 #include "qapi/error.h"
 #include "hw/irq.h"
+#include "hw/qdev-properties.h"
 #include "hw/misc/esp32c3_ledc.h"
 
 #define ESP32C3_LEDC_REGS_SIZE (A_LEDC_CONF_REG + 4)
@@ -11,18 +12,18 @@ static uint64_t esp32c3_ledc_read(void *opaque, hwaddr addr, unsigned int size)
 {
     Esp32C3LEDCState *s = ESP32C3_LEDC(opaque);
     uint64_t r = 0;
+    if (addr < 0x14 * s->num_channels) {
+        if (addr % 0x14 == A_LEDC_CH0_CONF0_REG) {
+            r = s->channel_conf0_reg[addr / 0x14];
+        }
+        return r;
+    }
     switch (addr) {
     case A_LEDC_TIMER0_CONF_REG ... A_LEDC_TIMER3_CONF_REG:
         r = s->timer_conf_reg[(addr - A_LEDC_TIMER0_CONF_REG) / 0x8];
         break;
-
-    case A_LEDC_CH0_CONF0_REG:
-    case A_LEDC_CH1_CONF0_REG:
-    case A_LEDC_CH2_CONF0_REG:
-    case A_LEDC_CH3_CONF0_REG:
-    case A_LEDC_CH4_CONF0_REG:
-    case A_LEDC_CH5_CONF0_REG:
-        r = s->channel_conf0_reg[(addr - A_LEDC_CH0_CONF0_REG) / 0x14];
+    case A_LEDC_CONF_REG:
+        r = s->conf_reg;
         break;
     }
     return r;
@@ -56,6 +57,20 @@ static void esp32c3_ledc_write(void *opaque, hwaddr addr,
     Esp32C3LEDCState *s = ESP32C3_LEDC(opaque);
     int ledn;
     
+    if (addr < 0x14 * s->num_channels) {
+        ledn = addr / 0x14;
+        switch (addr % 0x14) {
+        case A_LEDC_CH0_CONF0_REG:
+            s->channel_conf0_reg[ledn] = value;
+            break;
+        case A_LEDC_CH0_DUTY_REG:
+            led_set_intensity(&s->led[ledn], esp32c3_ledc_get_percent(s, value, ledn));
+            qemu_set_irq(s->ledc_sync[0], (0x5000 | (ledn << 8) | led_get_intensity(&s->led[ledn])));
+            break;
+        }
+        return;
+    }
+
     switch (addr) {
 
     case A_LEDC_CONF_REG:
@@ -92,26 +107,6 @@ static void esp32c3_ledc_write(void *opaque, hwaddr addr,
         }
 
         }break;
-
-    case A_LEDC_CH0_CONF0_REG:
-    case A_LEDC_CH1_CONF0_REG:
-    case A_LEDC_CH2_CONF0_REG:
-    case A_LEDC_CH3_CONF0_REG:
-    case A_LEDC_CH4_CONF0_REG:
-    case A_LEDC_CH5_CONF0_REG:
-        s->channel_conf0_reg[(addr - A_LEDC_CH0_CONF0_REG) / 0x14] = value;
-        break;
-
-    case A_LEDC_CH0_DUTY_REG:
-    case A_LEDC_CH1_DUTY_REG:
-    case A_LEDC_CH2_DUTY_REG:
-    case A_LEDC_CH3_DUTY_REG:
-    case A_LEDC_CH4_DUTY_REG:
-    case A_LEDC_CH5_DUTY_REG:
-        ledn = (addr - A_LEDC_CH0_DUTY_REG) / 0x14; 
-        led_set_intensity(&s->led[ledn], esp32c3_ledc_get_percent(s, value, ledn));
-        qemu_set_irq(s->ledc_sync[0], (0x5000 | (ledn << 8) | led_get_intensity(&s->led[ledn])));
-        break;
     }
 
 }
@@ -125,7 +120,11 @@ static const MemoryRegionOps esp32c3_ledc_ops = {
 static void esp32c3_ledc_realize(DeviceState *dev, Error **errp)
 {
     Esp32C3LEDCState *s = ESP32C3_LEDC(dev);
-    for (int i = 0; i < ESP32C3_LEDC_CHANNEL_CNT; i++) {
+    if (s->num_channels < 1 || s->num_channels > ESP32C3_LEDC_CHANNEL_MAX) {
+        error_setg(errp, "channels must be 1..%d", ESP32C3_LEDC_CHANNEL_MAX);
+        return;
+    }
+    for (int i = 0; i < ESP32C3_LEDC_CHANNEL_MAX; i++) {
         qdev_realize(DEVICE(&s->led[i]), NULL, &error_fatal);
     }
 }
@@ -138,16 +137,22 @@ static void esp32c3_ledc_init(Object *obj)
     memory_region_init_io(&s->iomem, obj, &esp32c3_ledc_ops, s,
                           TYPE_ESP32C3_LEDC, ESP32C3_LEDC_REGS_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
-    for (int i = 0; i < ESP32C3_LEDC_CHANNEL_CNT; i++) {
+    for (int i = 0; i < ESP32C3_LEDC_CHANNEL_MAX; i++) {
         object_initialize_child(obj, g_strdup_printf("led%d", i + 1), &s->led[i], TYPE_LED);
         s->led[i].color = (char *)"blue";
     }
 }
 
+static Property esp32c3_ledc_properties[] = {
+    DEFINE_PROP_UINT32("channels", Esp32C3LEDCState, num_channels, ESP32C3_LEDC_CHANNEL_CNT),
+    DEFINE_PROP_END_OF_LIST(),
+};
+
 static void esp32c3_ledc_class_init(ObjectClass *klass, void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     dc->realize = esp32c3_ledc_realize;
+    device_class_set_props(dc, esp32c3_ledc_properties);
 }
 
 static const TypeInfo esp32c3_ledc_info = {
