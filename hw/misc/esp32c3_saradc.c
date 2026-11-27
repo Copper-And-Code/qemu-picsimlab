@@ -2,6 +2,7 @@
 */
 
 #include "qemu/osdep.h"
+#include "hw/misc/picsimlab_host.h"
 #include "qemu/log.h"
 #include "qemu/error-report.h"
 #include "qapi/error.h"
@@ -41,11 +42,11 @@ static uint64_t esp32c3_saradc_read(void *opaque, hwaddr addr, unsigned int size
              r= s->int_raw_reg & s->int_ena_reg;
              break;    
         case A_APB_SARADC_1_DATA_STATUS_REG:   
-            r= s->ADC_values[s->channel1];
+            r = picsimlab_apin_sample(s->channel1, s->ADC_values[s->channel1]);
             if(DEBUG) printf("Read ADC 1 channel %i = %i\n",s->channel1, r);
             break; 
         case A_APB_SARADC_2_DATA_STATUS_REG:   
-            r= s->ADC_values[s->channel2];
+            r = picsimlab_apin_sample(s->channel2, s->ADC_values[s->channel2]);
             if(DEBUG) printf("Read ADC 2 channel %i = %i\n",s->channel1, r);
             break;     
     }

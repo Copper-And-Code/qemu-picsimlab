@@ -155,7 +155,8 @@ system_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files(
   'esp32_phya.c',
   'esp32_wifi_ap.c',
   'esp32_wlan_packet.c',
-  'esp32_iomux.c'
+  'esp32_iomux.c',
+  'picsimlab_host.c'
 ))
 
 system_ss.add(when: 'CONFIG_RISCV_ESP32C3', if_true: files(
@@ -168,6 +169,7 @@ system_ss.add(when: 'CONFIG_RISCV_ESP32C3', if_true: files(
   'esp32c3_hmac.c',
   'esp32_iomux.c',
   'esp32c3_iomux.c',
+  'picsimlab_host.c',
   'esp32c3_saradc.c',
   'esp32c3_wifi.c',
   'esp32_wifi_ap.c',

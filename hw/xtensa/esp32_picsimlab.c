@@ -9,6 +9,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/misc/picsimlab_host.h"
 #include "qemu/log.h"
 #include "qemu/error-report.h"
 #include "qemu/units.h"
@@ -323,6 +324,9 @@ psync_irq_handler(void *opaque, int n, int dir)
 static void
 spi_cs_irq_handler(void *opaque, int n, int level)
 {
+    if (!qatomic_read(&picsimlab_spi_cs_events)) {
+        return;
+    }
     picsimlab_spi_event(n >> 2, ((((n & 3)<<1)|level)<<8)|0x01);
 }
 

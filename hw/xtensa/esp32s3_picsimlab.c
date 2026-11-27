@@ -13,6 +13,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/misc/picsimlab_host.h"
 #include "qemu/log.h"
 #include "qemu/error-report.h"
 #include "qemu/units.h"
@@ -213,7 +214,8 @@ static uint32_t sens_conversion(uint32_t ctrl2, int unit)
 {
     uint32_t pads = (ctrl2 >> S3_SENS_EN_PAD_SHIFT) & 0x3ff;
     int chn = pads ? ctz32(pads) : 0;
-    return (ctrl2 & ~0xffffu) | S3_SENS_DONE | adc_values[unit][chn];
+    return (ctrl2 & ~0xffffu) | S3_SENS_DONE |
+           picsimlab_apin_sample(unit * 10 + chn, adc_values[unit][chn]);
 }
 
 /* SENS_SAR_TCTRL: the temperature sensor, always ready (bit 8) with a reading
@@ -370,6 +372,9 @@ static void psync_irq_handler(void *opaque, int n, int dir)
 
 static void spi_cs_irq_handler(void *opaque, int n, int level)
 {
+    if (!qatomic_read(&picsimlab_spi_cs_events)) {
+        return;
+    }
     picsimlab_spi_event(n >> 2, ((((n & 3) << 1) | level) << 8) | 0x01);
 }
 
