@@ -26,21 +26,38 @@
 
 #define IRQ_MAP(cpu, input) s->irq_map[cpu][input]
 
+/* Drive CPU `cpu`'s external interrupt that matrix output `out_index` is. */
+static void set_cpu_line(Esp32s3IntMatrixState *s, int cpu, int out_index, int level)
+{
+    for (int int_index = 0; int_index < s->cpu[cpu]->env.config->nextint; ++int_index) {
+        if (s->cpu[cpu]->env.config->extint[int_index] == out_index) {
+            qemu_set_irq(s->outputs[cpu][int_index], level);
+            break;
+        }
+    }
+}
+
 static void esp32s3_intmatrix_irq_handler(void *opaque, int n, int level)
 {
     Esp32s3IntMatrixState *s = ESP32S3_INTMATRIX(opaque);
+    s->level[n] = level != 0;
     for (int i = 0; i < ESP32S3_CPU_COUNT; ++i) {
         if (s->outputs[i] == NULL) {
             continue;
         }
-        int out_index = IRQ_MAP(i, n);
-        for (int int_index = 0; int_index < s->cpu[i]->env.config->nextint; ++int_index) {
-            if (s->cpu[i]->env.config->extint[int_index] == out_index) {
-                qemu_set_irq(s->outputs[i][int_index], level);
-                break;
-            }
+        set_cpu_line(s, i, IRQ_MAP(i, n), level);
+    }
+}
+
+/* Whether a source other than `except` is asserted and mapped to `out_index`. */
+static bool other_source_on(Esp32s3IntMatrixState *s, int cpu, int out_index, int except)
+{
+    for (int n = 0; n < ESP32S3_INT_MATRIX_INPUTS; n++) {
+        if (n != except && s->level[n] && IRQ_MAP(cpu, n) == out_index) {
+            return true;
         }
     }
+    return false;
 }
 
 static inline uint8_t* get_map_entry(Esp32s3IntMatrixState* s, hwaddr addr)
@@ -72,7 +89,19 @@ static void esp32s3_intmatrix_write(void* opaque, hwaddr addr, uint64_t value, u
     Esp32s3IntMatrixState *s = ESP32S3_INTMATRIX(opaque);
     uint8_t* map_entry = get_map_entry(s, addr);
     if (map_entry != NULL) {
+        int source = (addr / sizeof(uint32_t)) % ESP32S3_INT_MATRIX_INPUTS;
+        int cpu = (addr / sizeof(uint32_t)) / ESP32S3_INT_MATRIX_INPUTS;
+        uint8_t old = *map_entry;
         *map_entry = value & 0x1f;
+        /* A level source keeps its level across a remap: the new line sees it
+         * at once (IDF maps a source after the peripheral may have raised it),
+         * the old one loses it unless another asserted source shares it. */
+        if (s->level[source] && old != *map_entry && cpu < ESP32S3_CPU_COUNT && s->outputs[cpu]) {
+            if (!other_source_on(s, cpu, old, source)) {
+                set_cpu_line(s, cpu, old, 0);
+            }
+            set_cpu_line(s, cpu, *map_entry, 1);
+        }
     }
 }
 
@@ -86,6 +115,7 @@ static void esp32s3_intmatrix_reset_hold(Object *obj, ResetType type)
 {
     Esp32s3IntMatrixState *s = ESP32S3_INTMATRIX(obj);
     memset(s->irq_map, INTMATRIX_UNINT_VALUE, sizeof(s->irq_map));
+    memset(s->level, 0, sizeof(s->level));
     for (int i = 0; i < ESP32S3_CPU_COUNT; ++i) {
         if (s->outputs[i] == NULL) {
             continue;
