@@ -85,6 +85,8 @@
 
 #include "hw/misc/esp32c3_jtag.h"
 #include "hw/misc/esp32c3_ledc.h"
+#include "hw/ssi/esp32s3_rmt.h"
+#include "hw/ssi/esp32s3_gpspi.h"
 #include "hw/display/esp_rgb.h"
 
 #define TYPE_ESP32S3_SOC "xtensa.esp32s3-picsimlab"
@@ -173,6 +175,10 @@ typedef struct Esp32s3SocState {
     Esp32I2CState i2c[2];
     /* LEDC: the ESP32-C3's register map, 8 low-speed channels */
     Esp32C3LEDCState ledc;
+    /* RMT: transmit channels 0-3, items to the host (picsimlab_rmt_event) */
+    Esp32s3RmtState rmt;
+    /* GP-SPI2 (FSPI) master, bytes and CS0-2 to the host (picsimlab_spi) */
+    Esp32s3GpspiState gpspi2;
 
     MemoryRegion iomem;
     DWCSDMMCState sdmmc;
@@ -357,6 +363,14 @@ static void pdir_irq_handler(void *opaque, int n, int dir)
 static void psync_irq_handler(void *opaque, int n, int dir)
 {
     picsimlab_dir_pin(-1, dir);
+}
+
+/* GP-SPI2's CS0-2, in esp32_picsimlab.c's encoding (bus 0: GPSPI2 is the
+ * only picsimlab_spi shim of this machine). */
+
+static void spi_cs_irq_handler(void *opaque, int n, int level)
+{
+    picsimlab_spi_event(n >> 2, ((((n & 3) << 1) | level) << 8) | 0x01);
 }
 
 /* The GPIOs on the host's pins, as esp32_picsimlab.c wires the ESP32's (all
@@ -911,7 +925,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(Esp32s3MachineState, ESP32S3_MACHINE)
 
 // -----------------------------------------------
 
-static void esp32s3_soc_add_unimp_device(MemoryRegion *dest, const char* name, hwaddr dport_base_addr, size_t size)
+static G_GNUC_UNUSED void esp32s3_soc_add_unimp_device(MemoryRegion *dest, const char* name, hwaddr dport_base_addr, size_t size)
 {
     create_unimplemented_device(name, dport_base_addr, size);
     char * name_apb = g_strdup_printf("%s-apb", name);
@@ -979,6 +993,8 @@ static void esp32s3_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(ss), "i2c0", &ss->i2c[0], TYPE_ESP32_I2C);
     object_initialize_child(OBJECT(ss), "i2c1", &ss->i2c[1], TYPE_ESP32_I2C);
     object_initialize_child(OBJECT(ss), "ledc", &ss->ledc, TYPE_ESP32C3_LEDC);
+    object_initialize_child(OBJECT(ss), "rmt", &ss->rmt, TYPE_ESP32S3_RMT);
+    object_initialize_child(OBJECT(ss), "gpspi2", &ss->gpspi2, TYPE_ESP32S3_GPSPI);
 
     DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);
     {
@@ -1246,7 +1262,27 @@ static void esp32s3_machine_init(MachineState *machine)
         memory_region_add_subregion_overlap(sys_mem, DR_REG_IO_MUX_BASE, iomux, 0);
     }
 
-    esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
+    {
+        ss->gpspi2.gdma = ESP_GDMA(&ss->gdma);
+        sysbus_realize(SYS_BUS_DEVICE(&ss->gpspi2), &error_fatal);
+        MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->gpspi2), 0);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI2_BASE, mr, 0);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->gpspi2), 0,
+                           qdev_get_gpio_in(intmatrix_dev, ETS_SPI2_INTR_SOURCE));
+        ssi_create_peripheral(ss->gpspi2.spi, "picsimlab_spi");
+        qemu_irq *cs = qemu_allocate_irqs(spi_cs_irq_handler, NULL, ESP32S3_GPSPI_CS_COUNT);
+        for (int i = 0; i < ESP32S3_GPSPI_CS_COUNT; i++) {
+            qdev_connect_gpio_out_named(DEVICE(&ss->gpspi2), SSI_GPIO_CS, i, cs[i]);
+        }
+    }
+
+    {
+        sysbus_realize(SYS_BUS_DEVICE(&ss->rmt), &error_fatal);
+        MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->rmt), 0);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_RMT_BASE, mr, 0);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ss->rmt), 0,
+                           qdev_get_gpio_in(intmatrix_dev, ETS_RMT_INTR_SOURCE));
+    }
 
     esp32s3_machine_init_sd(ss);
 
