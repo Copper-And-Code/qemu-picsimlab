@@ -497,11 +497,16 @@ static void esp32s3_init_spi_flash(Esp32s3SocState *ms, BlockBackend* blk)
         case 2 * MB:
             flash_model = "w25x16";
             break;
+        /*
+         * Winbond parts, as on most ESP32-S3 modules. With the GigaDevice
+         * models the IDF 5.x flash init of the S3 fails (the default chip
+         * stays NULL and a generic MicroPython build dies in main_task).
+         */
         case 4 * MB:
-            flash_model = "gd25q32";
+            flash_model = "w25q32";
             break;
         case 8 * MB:
-            flash_model = "gd25q64";
+            flash_model = "w25q64";
             break;
         case 16 * MB:
             flash_model = "is25lp128";
