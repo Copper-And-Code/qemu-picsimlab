@@ -4,6 +4,27 @@ Decisions taken in this fork, newest first, each with its date and its reason. T
 fork's own: QEMU and lcgamboa/qemu have none like it, and QEMU's manual (the `.rst` files of this
 folder) does not include it.
 
+## 2026-12-08: release `velxio-2026.12.08`; a sentence added to the notes of the November releases
+
+`velxio-2026.12.08` is the first release whose archive carries Espressif's notices for the ROM
+images (the entry below). A tag is not moved here, so the archive was tried before the tag
+existed: the release workflow was run by hand on the default branch, which builds the archive and
+publishes nothing, and its archive was checked (the five `ESP32-ROMS*` files are in it, the four
+images match `ESP32-ROMS.sha256`, Velxio's `scripts/fetch-prebuilt.sh` copies them next to the
+images). The tag was made on the same commit, and the published archive passed the same checks.
+
+The archives of the four releases of November (`velxio-2026.11.26`, `velxio-2026.11.27`,
+`velxio-2026.11.27b`, `velxio-2026.11.27c`) have the four images and no notice file: each was
+downloaded and listed on this date. Those releases, their tags and their archives stay as they
+are. On the owner's word, one sentence was added to the notes of each, below the text the workflow
+wrote and without changing it: it says that the archive does not carry the notices and points to
+`velxio-2026.12.08`. One sentence was added the same way to the notes of `velxio-2026.12.08`,
+saying what the `ESP32-ROMS*` files are. The reason: who reaches an old release learns what its
+archive lacks and where the archive that has it is.
+
+The notes the workflow writes for a release are not changed: a later release will not mention the
+`ESP32-ROMS*` files in its notes unless the sentence is added by hand.
+
 ## 2026-12-08: the release archive carries Espressif's notices for the ROM images
 
 The archive of a release has four ESP32 boot ROM images, copied from `pc-bios/`. It said of them
