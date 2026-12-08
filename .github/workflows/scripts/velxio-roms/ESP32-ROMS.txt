@@ -1,0 +1,70 @@
+The ESP32 boot ROM images in this archive
+=========================================
+
+  esp32-v3-rom.bin       ESP32, chip revision 3, as its first CPU sees the ROM
+  esp32-v3-rom-app.bin   the same ROM for the second CPU: 102 bytes differ
+  esp32s3_rev0_rom.bin   ESP32-S3, chip revision 0
+  esp32c3-rom.bin        ESP32-C3, chip revision 3
+
+These are the mask ROMs of Espressif's chips. QEMU loads them to start a firmware image the way
+the chip does; they are not built from QEMU's sources. The four files are copied, unchanged, from
+pc-bios/ of https://github.com/espressif/qemu (branch esp-develop) by way of
+https://github.com/lcgamboa/qemu. Their SHA-256 are in ESP32-ROMS.sha256.
+
+Copyright and licence
+---------------------
+
+Nothing in espressif/qemu states the copyright or the licence of these files: pc-bios/README does
+not list them, and the three commits that added them (c592afedea, 6353353d25, 7591824ec4) say
+nothing of either.
+
+Espressif states both for the same ROMs where it publishes them as ELF files,
+https://github.com/espressif/esp-rom-elfs. From its README.md, section "Copyrights and License"
+(commit 37b4a88f50, 2022-08-18), in full:
+
+    The ROMs of ESP32 series of chips are Copyright (c) 2015-2022 Espressif Systems (Shanghai)
+    Co. Ltd.
+
+    The ROMs also include various third-party libraries. The list along with the respective
+    licenses is available here
+    (https://docs.espressif.com/projects/esp-idf/en/latest/esp32/COPYRIGHT.html#rom-source-code-copyrights).
+
+    The ROM code of the currently available ESP32 series of chips is not open-source.
+
+    You can use the ELF files in this repository under the terms of Apache License 2.0, provided
+    in the file LICENSE.
+
+    Despite the fact that Apache license is usually applied to software in the source form, the
+    license is also applicable to the compiled files. In the license text this case is referred
+    to as "Object" form. We chose to release the ROM ELF files under this license because that
+    makes it easier to use these ELF files in the context of other Apache licensed projects.
+
+The LICENSE file of that repository is ESP32-ROMS-Apache-2.0.txt in this archive. The list of
+third-party libraries that the text links, and their licence texts, are in
+ESP32-ROMS-THIRD-PARTY.txt and ESP32-ROMS-COPYING.NEWLIB.txt.
+
+How these images relate to those ELF files
+------------------------------------------
+
+Compared on 2026-12-08 with the ELF files of the release 20260528 of esp-rom-elfs: each section
+of the ELF that holds code or data was looked for, byte for byte, in the image.
+
+  esp32-v3-rom.bin       against esp32_rev300_rom.elf: the sections found make up 452861 of its
+                         455722 bytes; the other 2861 bytes are zero.
+  esp32s3_rev0_rom.bin   against esp32s3_rev0_rom.elf: 390601 of 393216 bytes; of the other
+                         2615, 2609 are zero.
+  esp32c3-rom.bin        against esp32c3_rev3_rom.elf: 392253 of 393216 bytes; of the other 963,
+                         958 are zero.
+  esp32-v3-rom-app.bin   differs from esp32-v3-rom.bin in 102 bytes, between offsets 0x16c and
+                         0xfc85: 51 pairs of adjacent bytes. Taking as one stretch the pairs
+                         that are 16 bytes apart or less, there are 27 stretches. The five
+                         longest (18 to 22 bytes, with 32 of the 102 bytes in them) are in no
+                         ELF file of that release as this image has them; the bytes of
+                         esp32-v3-rom.bin at the same places are in esp32_rev300_rom.elf. The
+                         other 22 stretches, of 2, 6 or 10 bytes with the other 70 bytes, were
+                         not looked for: only stretches of 16 bytes or more were, since a
+                         shorter run of bytes turns up by chance in megabytes of code.
+
+So the first three images hold the code and the data of those ELF files, laid out as the chip's
+memory. The fourth is the first with 102 bytes changed; QEMU loads it for the second CPU
+(hw/xtensa/esp32.c).
