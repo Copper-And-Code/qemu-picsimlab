@@ -3,9 +3,10 @@
 # info stripped) and the ESP32 ROMs, with the commit they come from.
 #
 # The ROMs are Espressif's, not QEMU's: velxio-roms/ holds their copyright
-# notice, the licence Espressif gives for them and the notices of the
-# third-party software inside them, which go into the archive next to the
-# images. Those texts were written for the four images whose SHA-256 are in
+# notice, what Espressif states of their licence (it gives one for the same
+# ROMs as ELF files) and the notices of the third-party software inside them,
+# which go into the archive next to the images. Those texts were written for
+# the four images whose SHA-256 are in
 # velxio-roms/ESP32-ROMS.sha256: an image that changed stops the build here,
 # until someone has read its licence again and brought the texts up to date.
 set -euo pipefail
@@ -36,7 +37,7 @@ cp COPYING "$OUT/"
     echo "commit $(git rev-parse HEAD) ($VERSION)"
     echo "The libraries: GPL-2.0 (COPYING)."
     echo "The ESP32 ROM images are Espressif's, as shipped in pc-bios/ of espressif/qemu:"
-    echo "their copyright notice and the licence Espressif gives for them are in"
+    echo "their copyright notice, and what Espressif states of their licence, are in"
     echo "ESP32-ROMS.txt, with ESP32-ROMS-Apache-2.0.txt, ESP32-ROMS-THIRD-PARTY.txt and"
     echo "ESP32-ROMS-COPYING.NEWLIB.txt."
     echo

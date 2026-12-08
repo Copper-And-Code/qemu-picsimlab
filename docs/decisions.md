@@ -9,9 +9,9 @@ folder) does not include it.
 The archive of a release has four ESP32 boot ROM images, copied from `pc-bios/`. It said of them
 only "the ESP32 ROMs are Espressif's". Now it carries, next to them:
 
-- `ESP32-ROMS.txt`: whose the images are, where they come from, and Espressif's own statement of
-  their copyright and licence, quoted in full with its source;
-- `ESP32-ROMS-Apache-2.0.txt`: the licence that statement names;
+- `ESP32-ROMS.txt`: whose the images are, where they come from, and what Espressif states of the
+  copyright and the licence of these ROMs, quoted in full with its source;
+- `ESP32-ROMS-Apache-2.0.txt`: the licence that statement names, for the ROMs as ELF files;
 - `ESP32-ROMS-THIRD-PARTY.txt` and `ESP32-ROMS-COPYING.NEWLIB.txt`: the third-party software
   Espressif lists inside its ROMs, with the licence texts;
 - `ESP32-ROMS.sha256`: the checksums of the four images.
@@ -25,7 +25,8 @@ What was found, and what was not:
   License 2.0 for "the ELF files in this repository".
 - Three of the four images hold, byte for byte, the code and data of those ELF files (over 99.3 %
   of each image; nearly all the rest is zero). The fourth, `esp32-v3-rom-app.bin`, differs from
-  the first in 102 bytes that no published ELF file has.
+  the first in 102 bytes; where those are close enough together to be looked for (five stretches,
+  32 of the bytes), no published ELF file has them.
 - Nothing says in so many words that the licence of the ELF files covers the images of
   espressif/qemu, nor the 102 bytes. `ESP32-ROMS.txt` says what was compared and with which
   result, and leaves that conclusion to the reader.
@@ -51,12 +52,13 @@ No licence file of QEMU was changed.
 GitHub shows `README.md` as the page of this repository (it has a `README.rst` too, QEMU's own).
 `README.md` was upstream's, word for word, so nothing said what this fork is. The note comes
 first; a divider follows, and upstream's `README.md` unchanged. To check (it prints nothing when
-the two are the same):
+the two are the same; `fac9a4689b` is in the history of this branch, and a shallow clone that
+stops short of it has to fetch it first):
 
 ```bash
 n=$(grep -n '^> `fac9a4689b`)\.$' README.md | cut -d: -f1)
 tail -n +$((n + 2)) README.md | cmp - <(git show fac9a4689b:README.md)
 ```
 
-When upstream is merged again, take its `README.md` as it is below the divider and move the commit
-the note and the divider name.
+When upstream is merged again, put its `README.md` below the divider as it is, and update the
+commit that the note and the divider name.

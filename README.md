@@ -22,7 +22,8 @@ images, built by [`.github/workflows/velxio-release.yml`](.github/workflows/velx
 The source of a release is this repository at its tag.
 
 **Licence.** GPL-2.0, as QEMU: [COPYING](COPYING). The ROM images are Espressif's and not part of
-that: their copyright notice and the licence Espressif gives for them are in
+that. Their copyright notice, and what Espressif states of their licence (it gives one for the
+same ROMs as ELF files), are in
 [`.github/workflows/scripts/velxio-roms/`](.github/workflows/scripts/velxio-roms/ESP32-ROMS.txt),
 which the release script puts into the archive (the archives up to `velxio-2026.11.27c` do not
 have them). The fork's decisions are in [docs/decisions.md](docs/decisions.md).

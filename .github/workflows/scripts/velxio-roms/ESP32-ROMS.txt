@@ -56,10 +56,13 @@ of the ELF that holds code or data was looked for, byte for byte, in the image.
   esp32c3-rom.bin        against esp32c3_rev3_rom.elf: 392253 of 393216 bytes; of the other 963,
                          958 are zero.
   esp32-v3-rom-app.bin   differs from esp32-v3-rom.bin in 102 bytes, between offsets 0x16c and
-                         0xfc85. Its five longest runs of different bytes (18 to 22 bytes each)
-                         are in no ELF file of that release; the bytes of esp32-v3-rom.bin at
-                         the same places are in esp32_rev300_rom.elf.
+                         0xfc85: 51 pairs of adjacent bytes. Taking as one stretch the pairs
+                         that are 16 bytes apart or less, there are 27 stretches. The five
+                         longest (18 to 22 bytes, with 32 of the 102 bytes in them) are in no
+                         ELF file of that release as this image has them; the bytes of
+                         esp32-v3-rom.bin at the same places are in esp32_rev300_rom.elf. The
+                         other 22 stretches are too short to be looked for.
 
 So the first three images hold the code and the data of those ELF files, laid out as the chip's
-memory. The fourth is the first with 102 bytes of its own; QEMU loads it for the second CPU
+memory. The fourth is the first with 102 bytes changed; QEMU loads it for the second CPU
 (hw/xtensa/esp32.c).
