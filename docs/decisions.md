@@ -10,8 +10,9 @@ The archive of a release has four ESP32 boot ROM images, copied from `pc-bios/`.
 only "the ESP32 ROMs are Espressif's". Now it carries, next to them:
 
 - `ESP32-ROMS.txt`: whose the images are, where they come from, and what Espressif states of the
-  copyright and the licence of these ROMs, quoted in full with its source;
-- `ESP32-ROMS-Apache-2.0.txt`: the licence that statement names, for the ROMs as ELF files;
+  copyright of these ROMs and of the licence it gives for them as ELF files, quoted in full with
+  its source;
+- `ESP32-ROMS-Apache-2.0.txt`: the licence that statement names;
 - `ESP32-ROMS-THIRD-PARTY.txt` and `ESP32-ROMS-COPYING.NEWLIB.txt`: the third-party software
   Espressif lists inside its ROMs, with the licence texts;
 - `ESP32-ROMS.sha256`: the checksums of the four images.
@@ -25,8 +26,8 @@ What was found, and what was not:
   License 2.0 for "the ELF files in this repository".
 - Three of the four images hold, byte for byte, the code and data of those ELF files (over 99.3 %
   of each image; nearly all the rest is zero). The fourth, `esp32-v3-rom-app.bin`, differs from
-  the first in 102 bytes; where those are close enough together to be looked for (five stretches,
-  32 of the bytes), no published ELF file has them.
+  the first in 102 bytes; where those lie in stretches of 16 bytes or more (five stretches, 32 of
+  the bytes), no published ELF file has them. The other 70 were not looked for.
 - Nothing says in so many words that the licence of the ELF files covers the images of
   espressif/qemu, nor the 102 bytes. `ESP32-ROMS.txt` says what was compared and with which
   result, and leaves that conclusion to the reader.
