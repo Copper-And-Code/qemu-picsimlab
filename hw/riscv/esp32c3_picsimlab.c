@@ -33,6 +33,7 @@
 #include "hw/misc/esp32c3_rtc_cntl.h"
 #include "qemu/main-loop.h"
 #include "hw/misc/esp32c3_cache.h"
+#include "hw/misc/picsimlab_host.h"
 #include "hw/char/esp32c3_uart.h"
 #include "hw/gpio/esp32c3_gpio.h"
 #include "hw/nvram/esp32c3_efuse.h"
@@ -373,6 +374,9 @@ psync_irq_handler(void *opaque, int n, int dir)
 static void
 spi_cs_irq_handler(void *opaque, int n, int level)
 {
+    if (!qatomic_read(&picsimlab_spi_cs_events)) {
+        return;
+    }
     picsimlab_spi_event(n >> 2, ((((n & 3)<<1)|level)<<8)|0x01);
 }
 

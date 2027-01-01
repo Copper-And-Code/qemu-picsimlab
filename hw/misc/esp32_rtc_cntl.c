@@ -264,7 +264,8 @@ static uint32_t esp32_rtc_mem_crc(Esp32RtcCntlState* s)
 {
     uint64_t size = s->fast_mem ? memory_region_size(s->fast_mem) : 0;
     uint64_t start = FIELD_EX32(s->mem_conf_reg, RTC_CNTL_MEM_CONF, CRC_ADDR) * 4;
-    uint64_t length = FIELD_EX32(s->mem_conf_reg, RTC_CNTL_MEM_CONF, CRC_LEN) * 4;
+    /* in words, less one: 0 is 4 bytes, 0x7ff the whole 8 KB */
+    uint64_t length = (FIELD_EX32(s->mem_conf_reg, RTC_CNTL_MEM_CONF, CRC_LEN) + 1) * 4;
 
     if (start >= size) {
         return 0;

@@ -87,15 +87,19 @@ void xtensa_cpu_clock_update(CPUXtensaState *env, uint32_t hz)
 
     now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     for (i = 0; i < env->config->nccompare; ++i) {
+        QEMUTimer *timer = env->ccompare[i].timer;
         uint32_t diff = env->sregs[CCOMPARE + i] - env->sregs[CCOUNT];
-        uint64_t deadline;
+        uint64_t deadline = now;
 
-        if ((int32_t)diff <= 0) {
-            deadline = now;
-        } else {
-            deadline = now + clock_ticks_to_ns(cpu->clock, diff);
+        /*
+         * A match that is due and not served yet is served now. One that has
+         * been served comes again when CCOUNT has gone all the way round, as
+         * in update_ccompare: a change of clock is not a match.
+         */
+        if (!timer_expired(timer, now) && !(timer_pending(timer) && diff == 0)) {
+            deadline += clock_ticks_to_ns(cpu->clock, (uint64_t)(diff - 1) + 1);
         }
-        timer_mod(env->ccompare[i].timer, deadline);
+        timer_mod(timer, deadline);
     }
 }
 
