@@ -4,6 +4,44 @@ Decisions taken in this fork, newest first, each with its date and its reason. T
 fork's own: QEMU and lcgamboa/qemu have none like it, and QEMU's manual (the `.rst` files of this
 folder) does not include it.
 
+## 2027-01-01: three corrections to what the merge of lcgamboa/qemu brought
+
+Found in the review of the merge below.
+
+- **A change of the ESP32's clock is not a CCOMPARE match.** lcgamboa/qemu now sets the CPU timers
+  again when the clock changes, and raised at once every one whose match was in the past: 300
+  interrupts nobody asked for in 300 changes. Now only a match still to come moves with the clock. A
+  timer that has fired waits for the next write to CCOMPARE or CCOUNT, as it did before.
+- **The length of the RTC memory's CRC is in words less one**, as the ROM's `calc_rtc_memory_crc`
+  says: the last word of the 8 KB was left out.
+- **`qemu_picsimlab_enable_spi_cs_events` holds for the C3 too**, whose SPI2 has chip selects now.
+
+## 2026-12-31: lcgamboa/qemu merged up to `1d913c12dc`, and what is done otherwise
+
+The branch now contains lcgamboa's `picsimlab-esp32` at
+`1d913c12dcc73f03b511d803592183382d818fd9` (2026-12-10), 20 commits after the previous merge base,
+`fac9a4689b` (2026-11-22). What it brings to Velxio's boards: GPIO32 and GPIO33 of the ESP32 as
+outputs, its deep sleep woken by the timer or by a pad, and the SPI2 of the ESP32-C3 for programs
+that poll it, as arduino-esp32 does. The four conflicts were two additions at the same place, and
+both are kept.
+
+**The host takes the QEMU lock, not `qemu_picsimlab_set_pin` and `qemu_picsimlab_set_apin`.**
+lcgamboa/qemu now takes the big QEMU lock inside them, for PICSimLab, which does not. Velxio's
+worker does, and calls them in places where it holds a lock of its own that its callbacks ask for
+under the QEMU lock: the two threads then wait for each other. Tried with that version: a running
+ESP32 stopped for good after 0.2 s of attaching and detaching a keypad or an IR receiver, and a
+board that starts with a keypad waited 5 s. Without it, 40,000 rounds and 0.3 s. A later merge must
+leave those lines out again, or the worker must change first.
+
+**The flash boot watchdog of the ESP32 stays off after a reset.** The model did not arm it
+at power-on, where the flag came too late, but did at the digital resets that followed, with 26M
+ticks, 0.3 s, which a boot in QEMU can exceed. The first wake-up from deep sleep ended in a
+`TG0WDT_SYS_RESET` and lost the RTC memory, 10 times out of 10. The watchdogs a program starts are
+not touched.
+
+Also: a transaction of the C3's SPI2 is cut at the 64 bytes of its buffer. Its length register has
+18 bits, and the model read and wrote past the buffer.
+
 ## 2026-12-08: release `velxio-2026.12.08`; a sentence added to the notes of the November releases
 
 `velxio-2026.12.08` is the first release whose archive carries Espressif's notices for the ROM

@@ -2,15 +2,15 @@
 
 This repository is a fork of [lcgamboa/qemu](https://github.com/lcgamboa/qemu), the QEMU of
 [PICSimLab](https://github.com/lcgamboa/picsimlab), taken from its branch `picsimlab-esp32` at
-commit `fac9a4689b` (2026-11-22). The fork's work is on the branch `velxio-s3`, the default one.
+commit `1d913c12dc` (2026-12-10). The fork's work is on the branch `velxio-s3`, the default one.
 
 **What it adds.** The `esp32s3-picsimlab` machine: an ESP32-S3 for a host that loads QEMU as a
 library, next to the `esp32-picsimlab` and `esp32c3-picsimlab` machines the upstream has. With it,
 on the same host interface: I2C0 and I2C1, the UART's baud rate, the picture of the RGB panel for
 a host without a display, WiFi, LEDC (8 channels) and IO_MUX, RMT transmit, the GP-SPI2 master and
 Winbond flash models for 4 and 8 MB images. Beside the machine: two calls for the host,
-`qemu_picsimlab_enable_spi_cs_events` (ESP32 and ESP32-S3) and `qemu_picsimlab_set_apin_waveform`
-(ESP32, ESP32-S3 and ESP32-C3); the WiFi access point `Velxio-GUEST`; and
+`qemu_picsimlab_enable_spi_cs_events` and `qemu_picsimlab_set_apin_waveform` (both for ESP32,
+ESP32-S3 and ESP32-C3); the WiFi access point `Velxio-GUEST`; and
 `ESP32_WIFI_INTERNET_ONLY` in the environment, for a public host.
 
 **What it is for.** The [Copper and Code fork of Velxio](https://github.com/Copper-And-Code/velxio),
@@ -35,7 +35,7 @@ have them). The fork's decisions are in [docs/decisions.md](docs/decisions.md).
 ---
 
 > **Everything below is the README of lcgamboa/qemu, unchanged** (branch `picsimlab-esp32`, commit
-> `fac9a4689b`).
+> `1d913c12dc`).
 
 # QEMU for use with PICSimLab
 

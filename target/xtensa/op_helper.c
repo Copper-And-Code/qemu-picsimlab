@@ -33,6 +33,7 @@
 #include "exec/exec-all.h"
 #include "qemu/atomic.h"
 #include "qemu/timer.h"
+#include "hw/clock.h"
 
 #ifndef CONFIG_USER_ONLY
 
@@ -69,6 +70,40 @@ void HELPER(update_ccompare)(CPUXtensaState *env, uint32_t i)
     timer_mod(env->ccompare[i].timer,
               env->ccount_time + clock_ticks_to_ns(cpu->clock, dcc));
     env->yield_needed = 1;
+}
+
+void xtensa_cpu_clock_update(CPUXtensaState *env, uint32_t hz)
+{
+    XtensaCPU *cpu = env_archcpu(env);
+    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    unsigned i;
+
+    env->sregs[CCOUNT] = env->ccount_base +
+        (uint32_t)clock_ns_to_ticks(cpu->clock, now - env->time_base);
+    env->ccount_base = env->sregs[CCOUNT];
+    env->time_base = now;
+
+    clock_update_hz(cpu->clock, hz);
+
+    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    for (i = 0; i < env->config->nccompare; ++i) {
+        QEMUTimer *timer = env->ccompare[i].timer;
+        uint32_t diff = env->sregs[CCOMPARE + i] - env->sregs[CCOUNT];
+        uint64_t deadline = now;
+
+        /*
+         * Only a match still to come moves with the clock. A timer that has
+         * fired, or that no write to CCOMPARE has set, stays as it is: a
+         * change of clock is not a match. (timer_expired alone is true for it.)
+         */
+        if (!timer_pending(timer)) {
+            continue;
+        }
+        if (!timer_expired(timer, now)) {
+            deadline += clock_ticks_to_ns(cpu->clock, diff);
+        }
+        timer_mod(timer, deadline);
+    }
 }
 
 /*!

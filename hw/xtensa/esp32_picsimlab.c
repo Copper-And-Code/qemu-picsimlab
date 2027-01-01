@@ -29,6 +29,7 @@
 #include "hw/sd/dwc_sdmmc.h"
 #include "core-esp32/core-isa.h"
 #include "qemu/datadir.h"
+#include "qemu/main-loop.h"
 #include "sysemu/sysemu.h"
 #include "sysemu/reset.h"
 #include "sysemu/cpus.h"
@@ -266,6 +267,9 @@ const short int *picsimlab_get_pinmap(void)
   return pinmap;
 }
 
+/* The caller holds the BQL (bql_lock_impl) for set_pin and set_apin. They do not
+ * take it themselves, as lcgamboa/qemu does: Velxio's worker calls them while it
+ * holds locks of its own, which its callbacks take under the BQL. */
 void qemu_picsimlab_set_pin(int pin,int value)
 {
    if (machine_ops) {
@@ -422,7 +426,10 @@ static void esp32_soc_reset(DeviceState *dev)
         for (int i = 0; i < ESP32_TIMG_COUNT; ++i) {
             device_cold_reset(DEVICE(&s->timg[i]));
         }
-        s->timg[0].flash_boot_mode = flash_boot_mode;
+        /* The ROM's flash boot watchdog stays off after every reset, as it is at power-on:
+         * its 26M ticks (0.3 s) are less than a boot takes here, so the first wake-up
+         * from deep sleep ended in a TG0WDT_SYS_RESET, which clears the RTC data. */
+        s->timg[0].flash_boot_mode = false;
         for (int i = 0; i < ESP32_SPI_COUNT; ++i) {
             device_cold_reset(DEVICE(&s->spi[i]));
         }
@@ -488,8 +495,9 @@ static void esp32_clk_update(void* opaque, int n, int level)
     qdev_prop_set_int32(DEVICE(&s->frc_timer), "apb_freq", apb_clk_freq);
     qdev_prop_set_int32(DEVICE(&s->timg[0]), "apb_freq", apb_clk_freq);
     qdev_prop_set_int32(DEVICE(&s->timg[1]), "apb_freq", apb_clk_freq);
-    clock_update_hz(s->cpu[0].clock, cpu_clk_freq );
-    clock_update_hz(s->cpu[1].clock, cpu_clk_freq );
+    for (int i = 0; i < ESP32_CPU_COUNT; ++i) {
+        xtensa_cpu_clock_update(&s->cpu[i].env, cpu_clk_freq);
+    }
 }
 
 static void esp32_soc_add_periph_device(MemoryRegion *dest, void* dev, hwaddr dport_base_addr)
@@ -510,6 +518,23 @@ static void esp32_soc_add_unimp_device(MemoryRegion *dest, const char* name, hwa
     create_unimplemented_device_default_value(name_apb, dport_base_addr - DR_REG_DPORT_APB_BASE + APB_REG_BASE, size, default_value);
     g_free(name_apb);
 }
+
+static uint64_t esp32_rtcfast_app_read(void *opaque, hwaddr addr, unsigned size)
+{
+    qemu_log_mask(LOG_GUEST_ERROR, "%s: APP CPU read at 0x%" HWADDR_PRIx "\n", __func__, addr);
+    return 0;
+}
+
+static void esp32_rtcfast_app_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    qemu_log_mask(LOG_GUEST_ERROR, "%s: APP CPU write at 0x%" HWADDR_PRIx "\n", __func__, addr);
+}
+
+static const MemoryRegionOps esp32_rtcfast_app_ops = {
+    .read = esp32_rtcfast_app_read,
+    .write = esp32_rtcfast_app_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+};
 
 static void esp32_soc_realize(DeviceState *dev, Error **errp)
 {
@@ -573,10 +598,18 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
     memory_region_init_alias(rtcfast_d, NULL, "esp32.rtcfast_d", rtcfast_i, 0, memmap[ESP32_MEMREGION_RTCFAST_D].size);
     memory_region_add_subregion(&s->cpu_specific_mem[0], memmap[ESP32_MEMREGION_RTCFAST_D].base, rtcfast_d);
 
+    if (ms->smp.cpus > 1) {
+        MemoryRegion *rtcfast_app_d = g_new(MemoryRegion, 1);
+        memory_region_init_io(rtcfast_app_d, OBJECT(dev), &esp32_rtcfast_app_ops, NULL, "esp32.rtcfast_d.appcpu",
+                              memmap[ESP32_MEMREGION_RTCFAST_D].size);
+        memory_region_add_subregion(&s->cpu_specific_mem[1], memmap[ESP32_MEMREGION_RTCFAST_D].base, rtcfast_app_d);
+    }
+
     for (int i = 0; i < ms->smp.cpus; ++i) {
         qdev_realize(DEVICE(&s->cpu[i]), NULL, &error_fatal);
     }
 
+    object_property_set_link(OBJECT(&s->dport), "flash_enc", OBJECT(&s->flash_enc), &error_abort);
     qdev_realize(DEVICE(&s->dport), &s->periph_bus, &error_fatal);
     MemoryRegion* dport_mem = sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->dport), 0);
 
@@ -645,8 +678,12 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
     qdev_realize(DEVICE(&s->ledc), &s->periph_bus, &error_fatal);
     esp32_soc_add_periph_device(sys_mem, &s->ledc, DR_REG_LEDC_BASE);
 
+    object_property_set_link(OBJECT(&s->rtc_cntl), "gpio", OBJECT(&s->gpio), &error_abort);
+    object_property_set_link(OBJECT(&s->rtc_cntl), "fast-mem", OBJECT(rtcfast_i), &error_abort);
     qdev_realize(DEVICE(&s->rtc_cntl), &s->rtc_bus, &error_fatal);
     esp32_soc_add_periph_device(sys_mem, &s->rtc_cntl, DR_REG_RTCCNTL_BASE);
+    memory_region_add_subregion_overlap(sys_mem, DR_REG_RTCIO_BASE + A_RTC_IO_EXT_WAKEUP0,
+                                        sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->rtc_cntl), 1), 0);
 
     qdev_connect_gpio_out_named(DEVICE(&s->rtc_cntl), ESP32_RTC_DIG_RESET_GPIO, 0,
                                 qdev_get_gpio_in_named(dev, ESP32_RTC_DIG_RESET_GPIO, 0));
@@ -711,6 +748,7 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
     object_property_set_bool(OBJECT(&s->spi[2]),"use_cs",true, &error_abort);
     object_property_set_bool(OBJECT(&s->spi[3]),"use_cs",true, &error_abort);
     for (int i = 0; i < ESP32_SPI_COUNT; ++i) {        
+        object_property_set_link(OBJECT(&s->spi[i]), "flash_enc", OBJECT(&s->flash_enc), &error_abort);
         qdev_realize(DEVICE(&s->spi[i]), &s->periph_bus, &error_fatal);
 
         esp32_soc_add_periph_device(sys_mem, &s->spi[i], spi_base[i]);
@@ -857,7 +895,7 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
       pout_irq = qemu_allocate_irqs (pout_irq_handler, NULL, pinmap[0]+1);
       for(int pin = 1; pin < (pinmap[0]+1); pin++){
         if(pinmap[pin] >= 0 ){
-           if(pinmap[pin]  < 32){
+           if(pinmap[pin]  < 34){
               qdev_connect_gpio_out_named(DEVICE(&s->gpio), ESP32_GPIOS, pinmap[pin], pout_irq[pin]);
               qdev_connect_gpio_out_named(DEVICE(&s->gpio), ESP32_GPIOS_DIR, pinmap[pin] , pdir_irq[pin]);
               pin_irq[pin]=qdev_get_gpio_in_named(DEVICE(&s->gpio), ESP32_GPIOS_IN, pinmap[pin]);

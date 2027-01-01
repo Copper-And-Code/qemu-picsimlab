@@ -8,6 +8,7 @@
  * (at your option) any later version.
  */
 #include "qemu/osdep.h"
+#include "qemu/guest-random.h"
 #include "qemu/log.h"
 #include "qemu/error-report.h"
 #include "hw/qdev-properties.h"
@@ -30,7 +31,9 @@
 #include "elf.h"
 #include "hw/misc/esp32c3_reg.h"
 #include "hw/misc/esp32c3_rtc_cntl.h"
+#include "qemu/main-loop.h"
 #include "hw/misc/esp32c3_cache.h"
+#include "hw/misc/picsimlab_host.h"
 #include "hw/char/esp32c3_uart.h"
 #include "hw/gpio/esp32c3_gpio.h"
 #include "hw/nvram/esp32c3_efuse.h"
@@ -40,6 +43,7 @@
 #include "hw/timer/esp32c3_timg.h"
 #include "hw/timer/esp32c3_systimer.h"
 #include "hw/ssi/esp32c3_spi.h"
+#include "hw/ssi/esp32c3_gpspi.h"
 #include "hw/misc/esp32c3_rtc_cntl.h"
 #include "hw/misc/esp32c3_aes.h"
 #include "hw/misc/esp32c3_rsa.h"
@@ -105,6 +109,7 @@ struct Esp32C3MachineState
     ESP32C3TimgState timg[2];
     ESP32C3SysTimerState systimer;
     ESP32C3SpiState spi1;
+    Esp32C3GpspiState spi2;
     ESP32C3RtcCntlState rtccntl;
     ESP32C3UsbJtagState jtag;
     ESPRgbState rgb;
@@ -176,7 +181,7 @@ static Esp32C3MachineState *global_s = NULL;
 static qemu_irq *pout_irq; // TODO alloc this in object state
 static qemu_irq *pdir_irq; // TODO alloc this in object state
 static qemu_irq *psync_irq;
-// static qemu_irq *spi_cs_irq;
+static qemu_irq *spi_cs_irq;
 
 static qemu_irq pin_irq[100];
 
@@ -317,9 +322,13 @@ void qemu_picsimlab_register_callbacks(void *arg)
     picsimlab_rmt_event = callbacks->picsimlab_rmt_event;
 }
 
+/*
+ * The caller holds the BQL (bql_lock_impl) for set_pin and set_apin. They do not
+ * take it themselves, as lcgamboa/qemu does: Velxio's worker calls them while it
+ * holds locks of its own, which its callbacks take under the BQL.
+ */
 void qemu_picsimlab_set_pin(int pin, int value)
 {
-    // qemu_mutex_lock_iothread ();
     if (value)
     {
         qemu_irq_raise(pin_irq[pin]);
@@ -328,7 +337,6 @@ void qemu_picsimlab_set_pin(int pin, int value)
     {
         qemu_irq_lower(pin_irq[pin]);
     }
-    // qemu_mutex_unlock_iothread ();
 }
 
 void qemu_picsimlab_set_apin(int chn, int value)
@@ -363,13 +371,14 @@ psync_irq_handler(void *opaque, int n, int dir)
 {
     picsimlab_dir_pin(-1, dir);
 }
-/*
 static void
 spi_cs_irq_handler(void *opaque, int n, int level)
 {
+    if (!qatomic_read(&picsimlab_spi_cs_events)) {
+        return;
+    }
     picsimlab_spi_event(n >> 2, ((((n & 3)<<1)|level)<<8)|0x01);
 }
-*/
 
 static bool addr_in_range(hwaddr addr, hwaddr start, hwaddr end)
 {
@@ -393,14 +402,10 @@ static uint64_t esp32c3_io_read(void *opaque, hwaddr addr, unsigned int size)
     }
     else if (addr + ESP32C3_IO_START_ADDR == DR_REG_SYSCON_BASE + A_SYSCON_RND_DATA_REG)
     {
-        /* Return a random 32-bit value */
-        static bool init = false;
-        if (!init)
-        {
-            srand(time(NULL));
-            init = true;
-        }
-        return rand();
+        /* Random 32-bit value; deterministic with -seed (domIOT) */
+        uint32_t r;
+        qemu_guest_getrandom_nofail(&r, sizeof(r));
+        return r;
     }
     else if (addr + ESP32C3_IO_START_ADDR == DR_REG_ASSIST_DEBUG_BASE + A_ASSIST_DEBUG_CORE_0_DEBUG_MODE_REG)
     {
@@ -824,6 +829,7 @@ static void esp32c3_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(machine), "timg1", &ms->timg[1], TYPE_ESP32C3_TIMG);
     object_initialize_child(OBJECT(machine), "systimer", &ms->systimer, TYPE_ESP32C3_SYSTIMER);
     object_initialize_child(OBJECT(machine), "spi1", &ms->spi1, TYPE_ESP32C3_SPI);
+    object_initialize_child(OBJECT(machine), "spi2", &ms->spi2, TYPE_ESP32C3_GPSPI);
     object_initialize_child(OBJECT(machine), "rtccntl", &ms->rtccntl, TYPE_ESP32C3_RTC_CNTL);
     object_initialize_child(OBJECT(machine), "jtag", &ms->jtag, TYPE_ESP32C3_JTAG);
     object_initialize_child(OBJECT(machine), "rgb", &ms->rgb, TYPE_ESP_RGB);
@@ -899,6 +905,14 @@ static void esp32c3_machine_init(MachineState *machine)
         {
             esp32c3_init_spi_flash(ms, blk);
         }
+    }
+
+    /* SPI2 controller (GP-SPI2) */
+    {
+        sysbus_realize(SYS_BUS_DEVICE(&ms->spi2), &error_fatal);
+        MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->spi2), 0);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI2_BASE, mr, 0);
+        ssi_create_peripheral(ms->spi2.spi, "picsimlab_spi");
     }
 
     for (int i = 0; i < ESP32C3_UART_COUNT; ++i)
@@ -1155,7 +1169,6 @@ static void esp32c3_machine_init(MachineState *machine)
     esp32c3_add_unimp_device(sys_mem, "esp32c3.uhci0", DR_REG_UHCI0_BASE, 0x1000, 0);
     esp32c3_add_unimp_device(sys_mem, "esp32c3.rmt", DR_REG_RMT_BASE, 0x1000, 0);
     esp32c3_add_unimp_device(sys_mem, "esp32c3.ledc", DR_REG_LEDC_BASE, 0x1000, 0);
-    esp32c3_add_unimp_device(sys_mem, "esp32c3.spi2", DR_REG_SPI2_BASE, 0x1000, 0);
     esp32c3_add_unimp_device(sys_mem, "esp32c3.twai", DR_REG_TWAI_BASE, 0x1000, 0);
     esp32c3_add_unimp_device(sys_mem, "esp32c3.i2s0", DR_REG_I2S0_BASE, 0x1000, 0);
 
@@ -1174,17 +1187,10 @@ static void esp32c3_machine_init(MachineState *machine)
     qdev_connect_gpio_out_named(DEVICE(&ms->iomux), ESP32_IOMUX_SYNC, 0, psync_irq[0]);
     qdev_connect_gpio_out_named(DEVICE(&ms->ledc), ESP32C3_LEDC_SYNC, 0, psync_irq[0]);
 
-    /*
-        spi_cs_irq = qemu_allocate_irqs (spi_cs_irq_handler, NULL, 8);
-
-        qdev_connect_gpio_out_named(DEVICE(&ms->spi[2]), SSI_GPIO_CS, 0 , spi_cs_irq[0]);
-        qdev_connect_gpio_out_named(DEVICE(&ms->spi[2]), SSI_GPIO_CS, 1 , spi_cs_irq[1]);
-        qdev_connect_gpio_out_named(DEVICE(&ms->spi[2]), SSI_GPIO_CS, 2 , spi_cs_irq[2]);
-
-        qdev_connect_gpio_out_named(DEVICE(&ms->spi[3]), SSI_GPIO_CS, 0 , spi_cs_irq[4]);
-        qdev_connect_gpio_out_named(DEVICE(&ms->spi[3]), SSI_GPIO_CS, 1 , spi_cs_irq[5]);
-        qdev_connect_gpio_out_named(DEVICE(&ms->spi[3]), SSI_GPIO_CS, 2 , spi_cs_irq[6]);
-    */
+    spi_cs_irq = qemu_allocate_irqs(spi_cs_irq_handler, NULL, ESP32C3_GPSPI_CS_COUNT);
+    qdev_connect_gpio_out_named(DEVICE(&ms->spi2), SSI_GPIO_CS, 0, spi_cs_irq[0]);
+    qdev_connect_gpio_out_named(DEVICE(&ms->spi2), SSI_GPIO_CS, 1, spi_cs_irq[1]);
+    qdev_connect_gpio_out_named(DEVICE(&ms->spi2), SSI_GPIO_CS, 2, spi_cs_irq[2]);
 
     if (pinmap)
     {

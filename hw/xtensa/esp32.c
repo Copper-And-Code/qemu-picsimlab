@@ -245,8 +245,9 @@ static void esp32_clk_update(void* opaque, int n, int level)
     qdev_prop_set_int32(DEVICE(&s->frc_timer), "apb_freq", apb_clk_freq);
     qdev_prop_set_int32(DEVICE(&s->timg[0]), "apb_freq", apb_clk_freq);
     qdev_prop_set_int32(DEVICE(&s->timg[1]), "apb_freq", apb_clk_freq);
-    clock_update_hz(s->cpu[0].clock, cpu_clk_freq );
-    clock_update_hz(s->cpu[1].clock, cpu_clk_freq );
+    for (int i = 0; i < ESP32_CPU_COUNT; ++i) {
+        xtensa_cpu_clock_update(&s->cpu[i].env, cpu_clk_freq);
+    }
 }
 
 static void esp32_soc_add_periph_device(MemoryRegion *dest, void* dev, hwaddr dport_base_addr)
@@ -334,6 +335,7 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
         qdev_realize(DEVICE(&s->cpu[i]), NULL, &error_fatal);
     }
 
+    object_property_set_link(OBJECT(&s->dport), "flash_enc", OBJECT(&s->flash_enc), &error_abort);
     qdev_realize(DEVICE(&s->dport), &s->periph_bus, &error_fatal);
     MemoryRegion* dport_mem = sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->dport), 0);
 
@@ -402,8 +404,12 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
     qdev_realize(DEVICE(&s->ledc), &s->periph_bus, &error_fatal);
     esp32_soc_add_periph_device(sys_mem, &s->ledc, DR_REG_LEDC_BASE);
 
+    object_property_set_link(OBJECT(&s->rtc_cntl), "gpio", OBJECT(&s->gpio), &error_abort);
+    object_property_set_link(OBJECT(&s->rtc_cntl), "fast-mem", OBJECT(rtcfast_i), &error_abort);
     qdev_realize(DEVICE(&s->rtc_cntl), &s->rtc_bus, &error_fatal);
     esp32_soc_add_periph_device(sys_mem, &s->rtc_cntl, DR_REG_RTCCNTL_BASE);
+    memory_region_add_subregion_overlap(sys_mem, DR_REG_RTCIO_BASE + A_RTC_IO_EXT_WAKEUP0,
+                                        sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->rtc_cntl), 1), 0);
 
     qdev_connect_gpio_out_named(DEVICE(&s->rtc_cntl), ESP32_RTC_DIG_RESET_GPIO, 0,
                                 qdev_get_gpio_in_named(dev, ESP32_RTC_DIG_RESET_GPIO, 0));
@@ -468,6 +474,7 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
     object_property_set_bool(OBJECT(&s->spi[2]),"use_cs",true, &error_abort);
     object_property_set_bool(OBJECT(&s->spi[3]),"use_cs",true, &error_abort);
     for (int i = 0; i < ESP32_SPI_COUNT; ++i) {        
+        object_property_set_link(OBJECT(&s->spi[i]), "flash_enc", OBJECT(&s->flash_enc), &error_abort);
         qdev_realize(DEVICE(&s->spi[i]), &s->periph_bus, &error_fatal);
 
         esp32_soc_add_periph_device(sys_mem, &s->spi[i], spi_base[i]);
