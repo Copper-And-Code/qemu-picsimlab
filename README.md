@@ -2,7 +2,7 @@
 
 This repository is a fork of [lcgamboa/qemu](https://github.com/lcgamboa/qemu), the QEMU of
 [PICSimLab](https://github.com/lcgamboa/picsimlab), taken from its branch `picsimlab-esp32` at
-commit `fac9a4689b` (2026-11-22). The fork's work is on the branch `velxio-s3`, the default one.
+commit `1d913c12dc` (2026-12-10). The fork's work is on the branch `velxio-s3`, the default one.
 
 **What it adds.** The `esp32s3-picsimlab` machine: an ESP32-S3 for a host that loads QEMU as a
 library, next to the `esp32-picsimlab` and `esp32c3-picsimlab` machines the upstream has. With it,
@@ -35,7 +35,7 @@ have them). The fork's decisions are in [docs/decisions.md](docs/decisions.md).
 ---
 
 > **Everything below is the README of lcgamboa/qemu, unchanged** (branch `picsimlab-esp32`, commit
-> `fac9a4689b`).
+> `1d913c12dc`).
 
 # QEMU for use with PICSimLab
 

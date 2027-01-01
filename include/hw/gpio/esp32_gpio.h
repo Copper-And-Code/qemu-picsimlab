@@ -34,7 +34,7 @@ typedef struct Esp32GpioState {
     uint32_t gpio_acpu_int;
     uint32_t gpio_acpu_int1;
     uint32_t gpio_enable;
-    /* GPIO32 and up (bank 1): the ESP32-S3 drives them as outputs (GPIO0-48). */
+    /* GPIO32 and up (bank 1): outputs up to GPIO33 on the ESP32, GPIO48 on the ESP32-S3. */
     uint32_t gpio_enable1;
     uint32_t gpio_pin[ESP32_GPIO_MAX];
     uint32_t gpio_in_sel[256];
