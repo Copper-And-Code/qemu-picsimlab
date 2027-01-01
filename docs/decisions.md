@@ -4,6 +4,18 @@ Decisions taken in this fork, newest first, each with its date and its reason. T
 fork's own: QEMU and lcgamboa/qemu have none like it, and QEMU's manual (the `.rst` files of this
 folder) does not include it.
 
+## 2027-01-01: three corrections to what the merge of lcgamboa/qemu brought
+
+Found in the review of the merge below.
+
+- **A change of the ESP32's clock is not a CCOMPARE match.** lcgamboa/qemu now sets the CPU timers
+  again when the clock changes, and raised at once every one whose match was in the past: 300
+  interrupts nobody asked for in 300 changes. Now only a match still to come moves with the clock. A
+  timer that has fired waits for the next write to CCOMPARE or CCOUNT, as it did before.
+- **The length of the RTC memory's CRC is in words less one**, as the ROM's `calc_rtc_memory_crc`
+  says: the last word of the 8 KB was left out.
+- **`qemu_picsimlab_enable_spi_cs_events` holds for the C3 too**, whose SPI2 has chip selects now.
+
 ## 2026-12-31: lcgamboa/qemu merged up to `1d913c12dc`, and what is done otherwise
 
 The branch now contains lcgamboa's `picsimlab-esp32` at
@@ -29,16 +41,6 @@ not touched.
 
 Also: a transaction of the C3's SPI2 is cut at the 64 bytes of its buffer. Its length register has
 18 bits, and the model read and wrote past the buffer.
-
-Three more, found in the review of the merge (2027-01-01):
-
-- **A change of the ESP32's clock is not a CCOMPARE match.** lcgamboa/qemu now sets the CPU timers
-  again when the clock changes, and raised at once every one whose match was in the past: 300
-  interrupts nobody asked for in 300 changes. Such a timer now waits for CCOUNT to go round, as
-  after a write to CCOMPARE; one that is due and not served yet is still served at once.
-- **The length of the RTC memory's CRC is in words less one**, as the ROM's `calc_rtc_memory_crc`
-  says: the last word of the 8 KB was left out.
-- **`qemu_picsimlab_enable_spi_cs_events` holds for the C3 too**, whose SPI2 has chip selects now.
 
 ## 2026-12-08: release `velxio-2026.12.08`; a sentence added to the notes of the November releases
 

@@ -92,12 +92,15 @@ void xtensa_cpu_clock_update(CPUXtensaState *env, uint32_t hz)
         uint64_t deadline = now;
 
         /*
-         * A match that is due and not served yet is served now. One that has
-         * been served comes again when CCOUNT has gone all the way round, as
-         * in update_ccompare: a change of clock is not a match.
+         * Only a match still to come moves with the clock. A timer that has
+         * fired, or that no write to CCOMPARE has set, stays as it is: a
+         * change of clock is not a match. (timer_expired alone is true for it.)
          */
-        if (!timer_expired(timer, now) && !(timer_pending(timer) && diff == 0)) {
-            deadline += clock_ticks_to_ns(cpu->clock, (uint64_t)(diff - 1) + 1);
+        if (!timer_pending(timer)) {
+            continue;
+        }
+        if (!timer_expired(timer, now)) {
+            deadline += clock_ticks_to_ns(cpu->clock, diff);
         }
         timer_mod(timer, deadline);
     }
