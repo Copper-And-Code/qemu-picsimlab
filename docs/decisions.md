@@ -13,9 +13,18 @@ match for one 2^32 cycles away, 18 s at 240 MHz. A change of speed is two change
 match that fell due during it was lost about once in 50,000 times.
 
 The function now reads the time once, and the timer itself says on which side of CCOUNT its match is:
-one that CCOUNT has just passed is due now. In 800,000 changes with a match due during most of them,
-none is lost, early or raised twice. Found by trying the library of the release workflow, before any
-release.
+one that CCOUNT has just passed is due now.
+
+**With two cores,** one can change the clock while the other writes its CCOMPARE or reads its CCOUNT:
+
+- the writes of CCOMPARE and CCOUNT take the QEMU lock, which a change of clock holds already;
+- a read of CCOUNT does not, because programs read it all the time: it is taken again if the clock
+  changed under it (a `seqlock`), or CCOUNT could be seen to go back.
+
+Measured with two programs. One core, a match due during most of the changes: none lost, early or
+raised twice in 1,000,000. Two cores, one changing the speed all the time: none in 1,000,000 matches,
+and CCOUNT never goes back. Found by trying the library of the release workflow, before any release,
+and in the review.
 
 ## 2027-01-01: three corrections to what the merge of lcgamboa/qemu brought
 

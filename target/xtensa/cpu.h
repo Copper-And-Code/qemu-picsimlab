@@ -29,6 +29,7 @@
 #define XTENSA_CPU_H
 
 #include "cpu-qom.h"
+#include "qemu/seqlock.h"
 #include "qemu/cpu-float.h"
 #include "exec/cpu-defs.h"
 #include "hw/clock.h"
@@ -538,6 +539,7 @@ struct CPUArchState {
     uint64_t time_base;
     uint64_t ccount_time;
     uint32_t ccount_base;
+    QemuSeqLock ccount_seq; /* time_base, ccount_base and the clock */
 #endif
 
     int yield_needed;
