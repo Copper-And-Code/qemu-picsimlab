@@ -75,8 +75,23 @@ void HELPER(update_ccompare)(CPUXtensaState *env, uint32_t i)
 void xtensa_cpu_clock_update(CPUXtensaState *env, uint32_t hz)
 {
     XtensaCPU *cpu = env_archcpu(env);
-    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t left[MAX_NCCOMPARE] = { 0 };
     unsigned i;
+
+    /*
+     * Only the matches still to come move with the clock. A timer that is due
+     * is about to be served, and one that has fired, or that no write to
+     * CCOMPARE has set, stays as it is: timer_expired is true for all three.
+     */
+    for (i = 0; i < env->config->nccompare; ++i) {
+        QEMUTimer *timer = env->ccompare[i].timer;
+
+        if (!timer_expired(timer, now)) {
+            left[i] = clock_ns_to_ticks(cpu->clock,
+                                        timer_expire_time_ns(timer) - now);
+        }
+    }
 
     env->sregs[CCOUNT] = env->ccount_base +
         (uint32_t)clock_ns_to_ticks(cpu->clock, now - env->time_base);
@@ -85,24 +100,21 @@ void xtensa_cpu_clock_update(CPUXtensaState *env, uint32_t hz)
 
     clock_update_hz(cpu->clock, hz);
 
-    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     for (i = 0; i < env->config->nccompare; ++i) {
         QEMUTimer *timer = env->ccompare[i].timer;
         uint32_t diff = env->sregs[CCOMPARE + i] - env->sregs[CCOUNT];
-        uint64_t deadline = now;
 
-        /*
-         * Only a match still to come moves with the clock. A timer that has
-         * fired, or that no write to CCOMPARE has set, stays as it is: a
-         * change of clock is not a match. (timer_expired alone is true for it.)
-         */
-        if (!timer_pending(timer)) {
+        if (timer_expired(timer, now)) {
             continue;
         }
-        if (!timer_expired(timer, now)) {
-            deadline += clock_ticks_to_ns(cpu->clock, diff);
-        }
-        timer_mod(timer, deadline);
+        /*
+         * The registers give the exact distance, the timer says on which side
+         * of CCOUNT it is: a match that CCOUNT has just passed is due now, not
+         * after a whole turn of 2^32 cycles.
+         */
+        left[i] += (int32_t)(diff - (uint32_t)left[i]);
+        timer_mod(timer, now + (left[i] > 0 ?
+                                clock_ticks_to_ns(cpu->clock, left[i]) : 0));
     }
 }
 

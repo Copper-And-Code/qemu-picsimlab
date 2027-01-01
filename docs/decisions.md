@@ -4,6 +4,19 @@ Decisions taken in this fork, newest first, each with its date and its reason. T
 fork's own: QEMU and lcgamboa/qemu have none like it, and QEMU's manual (the `.rst` files of this
 folder) does not include it.
 
+## 2027-01-01: no CPU timer match is lost at a change of the ESP32's clock
+
+The first of the three corrections below could lose a match. The function read the virtual time
+twice: CCOUNT went on from the first reading, the timers from the second, a little later. CCOUNT
+could then pass a CCOMPARE whose timer had not fired yet, and the next change of clock took the
+match for one 2^32 cycles away, 18 s at 240 MHz. A change of speed is two changes of clock, so a
+match that fell due during it was lost about once in 50,000 times.
+
+The function now reads the time once, and the timer itself says on which side of CCOUNT its match is:
+one that CCOUNT has just passed is due now. In 800,000 changes with a match due during most of them,
+none is lost, early or raised twice. Found by trying the library of the release workflow, before any
+release.
+
 ## 2027-01-01: three corrections to what the merge of lcgamboa/qemu brought
 
 Found in the review of the merge below.
